@@ -21,6 +21,17 @@ verir. Bizim kattığımız değer orada, ama kendi yerinde.
 """
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+# ⚠️ 02_VERI yola eklenmezse `import kupon_sinif` sessizce düşer ve risk
+# rozeti HİÇ basılmaz — kupon normal görünür, ölçümün en net bulgusu
+# (orta bant −%38,4) ekrana çıkmaz. Kendi testi bunu yakaladı.
+_KOK = Path(__file__).resolve().parent
+for _p in (str(_KOK), str(_KOK.parent / "02_VERI")):
+    if _p not in sys.path:
+        sys.path.append(_p)
+
 # ── Pazar adları: VERİDEN çıkarıldı, uydurulmadı ────────────────────
 # Soldaki kodlar ferhan_kupon_ayak.market / .pick'te GERÇEKTEN geçen
 # değerler (15.11.2026'da sayıldı). Yeni bir pazar eklenirse burada
@@ -215,9 +226,31 @@ def fis(k: dict, bahis: float = 100.0) -> str:
             "</span><span class='kf-or'>" + _n(a.get("oran")) + "</span>"
             "</div></div>")
 
+    # ⚠️ RİSK SINIFI ve ÖNCELİK ROZETİ — ölçümden geliyor, sezgiden
+    # değil (kupon_sinif.py): az riskli sınıf ROI −%1,6, orta bant
+    # −%38,4. Rozet "kazandırır" demez, "ölçülen en az kaybettiren
+    # sınıf" der.
+    try:
+        import kupon_sinif as _KS
+        _o = _KS.oncelikli(k)
+    except Exception:
+        _o = {"oncelik": False, "sinif": "", "sebep": ""}
+    rozet = ""
+    if _o.get("sinif"):
+        _rc = {"az riskli": "az", "orta riskli": "orta",
+               "yüksek riskli": "yuk"}.get(_o["sinif"], "")
+        rozet = ("<span class='kf-risk " + _rc + "' title='" +
+                 _kacir(_o.get("sebep")) + "'>" +
+                 _kacir(_KS.SINIF_ETIKET.get(_o["sinif"], _o["sinif"]))
+                 + "</span>")
+        if _o.get("oncelik"):
+            rozet = ("<span class='kf-oncelik' title='" +
+                     _kacir(_o.get("sebep")) + "'>★ ÖNCELİKLİ</span>"
+                     + rozet)
     return (
-        "<div class='kf'>"
+        "<div class='kf" + (" kf-one" if _o.get("oncelik") else "") + "'>"
         "<div class='kf-bas'><span class='kf-tip'>" + tip + "</span>"
+        + rozet +
         "<span class='kf-mac-adet'>" + str(n) + " MAÇ</span>"
         "<span class='kf-durum " + d_cls + "'>" + d_ad + "</span></div>"
         + "".join(satir) +
@@ -265,6 +298,15 @@ CSS = """
     letter-spacing:.12em;font-weight:700;color:var(--serit-ink,#fff);}
 .kf-mac-adet{font-family:var(--mono,ui-monospace,monospace);font-size:10px;
     letter-spacing:.12em;color:var(--serit-dim,#c9d4da);}
+.kf-risk{font-size:9.5px;font-weight:700;letter-spacing:.08em;
+    padding:1px 6px;border-radius:2px;color:#fff;}
+.kf-risk.az{background:var(--pos,#0a6a47);}
+.kf-risk.orta{background:#8a6a0c;}
+.kf-risk.yuk{background:var(--neg,#a52a1c);}
+.kf-oncelik{font-size:9.5px;font-weight:700;letter-spacing:.08em;
+    padding:1px 6px;border-radius:2px;background:#ffd54a;color:#3a2b00;}
+/* Öncelikli fiş kenardan işaretli: listede göz onu ilk bulsun. */
+.kf-one{border-left:3px solid #ffd54a;}
 .kf-durum{margin-left:auto;font-size:11px;font-weight:600;padding:1px 8px;
     border-radius:10px;border:1px solid rgba(255,255,255,.25);
     color:var(--serit-ink,#fff);background:transparent;}
@@ -418,6 +460,24 @@ def kendi_testi() -> list[str]:
                            durum="won")]}
     if "başladı" in fis(k6):
         hata.append("sonuçlanmış ayakta 'başladı' yazıldı")
+
+    # ── RİSK ROZETİ / ÖNCELİK (28.11.2026) ───────────────────────
+    # ⚠️ Rozet ölçümle aynı şeyi söylemeli. Orta bant ROI −%38,4;
+    # fişte "öncelikli" diye işaretlenirse kullanıcıyı ölçümün tam
+    # tersine yönlendirir.
+    az = dict(k, oran=1.30, sans=0.72)
+    orta = dict(k, oran=1.80, sans=0.95)
+    yuk = dict(k, oran=3.20, sans=0.99)
+    if "ÖNCELİKLİ" not in fis(az):
+        hata.append("az riskli + yüksek şanslı kupon işaretlenmedi")
+    if "ÖNCELİKLİ" in fis(orta):
+        hata.append("orta bant kupon ÖNCELİKLİ işaretlendi — ölçüme ters")
+    if "ÖNCELİKLİ" in fis(yuk):
+        hata.append("yüksek riskli kupon ÖNCELİKLİ işaretlendi")
+    if "AZ RİSKLİ" not in fis(az):
+        hata.append("risk sınıfı rozeti basılmadı")
+    if "ORTA RİSKLİ" not in fis(orta):
+        hata.append("orta sınıf rozeti basılmadı")
     return hata
 
 

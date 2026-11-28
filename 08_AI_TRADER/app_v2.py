@@ -4337,9 +4337,108 @@ def load_swat_durum() -> dict:
         return {"doluluk": [], "hata": f"{type(e).__name__}: {e}"}
 
 
+def _yuzde_isaretli(v: float) -> str:
+    """İşaretli YÜZDE. _sgn() 'puan' (p) yazar; ROI puan değil yüzdedir —
+    ikisini karıştırmak ekranda '−32,5p' gibi yanlış birim üretir."""
+    return ("+" if v >= 0 else "−") + f"{abs(v)*100:.1f}".replace(".", ",") + "%"
+
+
+@st.cache_data(ttl=180, show_spinner=False)
+def load_kupon_karne() -> dict:
+    """Kupon takımının üç varyantı + Master'ın kalibrasyonu."""
+    import kupon_master as KM
+    try:
+        with _SORGU_KILIDI:
+            return KM.kupon_karnesi(_conn())
+    except Exception as e:
+        return {"hata": f"{type(e).__name__}: {e}"}
+
+
+def _kupon_olcum() -> None:
+    """⚠️ BU BLOK SAYFANIN ASIL İŞİ. Kullanıcı (28.11.2026): "kupon
+    ajanının performansını ölçmeliyiz ACİL."
+
+    Tek başına bir getiri sayısı hiçbir soruyu cevaplamaz — bütün defter
+    fiyatın gerisinde, Master'ın da eksi olması beklenir. Cevaplanabilir
+    iki soru var ve ikisi de YAN YANA KOŞAN varyant ister:
+        Master ↔ İkiz   akıllı montaj rastgeleden iyi mi?
+        Geniş  ↔ Master sınırları gevşetmek işe yarıyor mu?
+    """
+    import html as _h
+    k = load_kupon_karne()
+    if k.get("hata"):
+        st.markdown("<div class='v2bos'>Kupon karnesi okunamadı: " +
+                    _h.escape(k["hata"])[:160] + "</div>",
+                    unsafe_allow_html=True)
+        return
+
+    gov = ("<table class='v2tbl'><thead><tr><th>varyant</th><th>kupon</th>"
+           "<th>isabet</th><th>ort. oran</th><th>ort. ayak</th><th>ROI</th>"
+           "</tr></thead><tbody>")
+    for v in k.get("varyantlar", []):
+        if not v["n"]:
+            gov += ("<tr><td><b>" + v["ad"] + "</b><span class='sb'>" +
+                    v["aciklama"] + "</span></td><td colspan='5' "
+                    "style='opacity:.6;'>henüz sonuçlanmış kupon yok</td>"
+                    "</tr>")
+            continue
+        gov += ("<tr><td><b>" + v["ad"] + "</b><span class='sb'>" +
+                v["aciklama"] + "</span></td><td>" + str(v["n"]) +
+                "</td><td>" + _pct(v["p"]) + "</td><td>" +
+                _num(v["oran"], 2) + "</td><td>" + _num(v["ayak"], 1) +
+                "</td><td class='" + ("ps" if v["roi"] >= 0 else "ng") +
+                "'>" + _yuzde_isaretli(v["roi"]) + "</td></tr>")
+    gov += "</tbody></table>"
+    st.markdown("<div class='v2card'><div class='v2head'><h2>Üç varyant</h2>"
+                "<div class='hint'>aynı havuz · aynı hedef · farklı kural"
+                "</div></div><div class='v2body'>" + gov + "</div></div>",
+                unsafe_allow_html=True)
+
+    for x in k.get("karsilastirma", []):
+        if not x.get("hazir"):
+            st.markdown("<div class='v2card'><div class='v2body'>"
+                        "<div class='sb'><b>" + x["soru"] + "</b><br>" +
+                        _h.escape(x["not"]) + "</div></div></div>",
+                        unsafe_allow_html=True)
+            continue
+        iyi = x["fark_p"] > 0
+        cls = "dq" if (x["anlamli"] and not iyi) else "vd"
+        hkm = ("ANLAMLI" if x["anlamli"] else "ayırt edilemiyor")
+        st.markdown(
+            "<div class='v2card'><div class='v2body'><div class='" + cls +
+            "'><b>" + x["soru"] + "</b><br>" +
+            x["a"] + " − " + x["b"] + ": isabet <b>" +
+            _sgn(x["fark_p"]) + "</b> · ROI " + _sgn(x["fark_roi"]) +
+            " · z=" + _num(x["z"], 2).replace("-", "−") +
+            " — <b>" + hkm + "</b>.<br>"
+            "<span class='sb'>Ortalama oranlar: " + x["a"] + " " +
+            _num(x["oran_a"], 2) + " · " + x["b"] + " " +
+            _num(x["oran_b"], 2) + ". Oran seviyeleri çok farklıysa "
+            "isabet farkı tek başına anlam taşımaz.</span>"
+            "</div></div></div>", unsafe_allow_html=True)
+
+    kb = k.get("kalibrasyon")
+    if kb:
+        kotu = kb["fark"] < -0.05
+        st.markdown(
+            "<div class='v2card'><div class='v2head'><h2>Kalibrasyon</h2>"
+            "<div class='hint'>söylenen şans tuttu mu</div></div>"
+            "<div class='v2body'><div class='" + ("dq" if kotu else "vd") +
+            "'>Defterdeki <b>" + str(kb["n"]) + "</b> sonuçlanmış master "
+            "kuponunda: söylenen <b>" + _pct(kb["soylenen"]) +
+            "</b> → gerçekleşen <b>" + _pct(kb["gercek"]) + "</b> "
+            "(<b>" + _sgn(kb["fark"]) + "</b>).<br>"
+            "Bu tablo kârı değil <b>dürüstlüğü</b> ölçer: kupon kaybetse "
+            "de söylenen şans tutuyorsa sayı doğrudur. Eksi sapma, şansın "
+            "olduğundan yüksek söylendiği anlamına gelir — 28.11.2026'da "
+            "tabanı ölçüme bağlayan düzeltme tam bunun içindi."
+            "</div></div></div>", unsafe_allow_html=True)
+
+
 def page_kupon_takimi() -> None:
     """🎯 Kupon Takımı — montaj katmanı. Maç seçmez, kombinasyon kurar."""
     _takim_sayfasi("kupon")
+    _kupon_olcum()
 
 
 def page_swat() -> None:

@@ -577,6 +577,19 @@ def kendi_testi() -> list[str]:
         hata.append(f"aynı ayak {max(say7.values())} alternatifte — "
                     "merdiven sahte çeşitlilik üretti")
 
+    # ── KUPON KARNESİ (28.11.2026) ───────────────────────────────
+    # 12) İki orantının farkı: z doğru yönde ve büyüklükte olmalı
+    if abs(_oran_farki_z(0.60, 100, 0.40, 100) - 2.887) > 0.01:
+        hata.append(f"z hesabı yanlış: {_oran_farki_z(0.60,100,0.40,100):.3f}")
+    if _oran_farki_z(0.5, 0, 0.5, 10) != 0.0:
+        hata.append("örneklemsiz karşılaştırmada z sıfır değil")
+    if _oran_farki_z(0.5, 50, 0.5, 50) != 0.0:
+        hata.append("eşit oranlarda z sıfır olmalı")
+    # ⚠️ Yön: ilk argüman daha iyiyse z ARTI olmalı. Ters olursa ekranda
+    # "rastgele daha iyi" yazarken "anlamlı iyi" rozeti çıkardı.
+    if _oran_farki_z(0.70, 80, 0.50, 80) <= 0:
+        hata.append("z işareti ters")
+
     # 11) Defter gerekçesi kuponun KENDİ hedefini yazmalı; sabit
     #     HEDEF_ORAN yazmak 1,60'a oturan kuponu "hedef 1,80" diye
     #     kaydeder ve gerekçeyi yalan yapardı.
@@ -587,6 +600,88 @@ def kendi_testi() -> list[str]:
             hata.append("defter gerekçesi kuponun kendi hedefini yazmıyor")
     return hata
 
+
+# ──────────────────────────────────────────────────────────────────
+# KUPON TAKIMI KARNESİ — üç varyant yan yana
+# ──────────────────────────────────────────────────────────────────
+# Kullanıcı (28.11.2026): "kupon ajanının performansını ölçmeliyiz ACİL."
+#
+# ⚠️ ASIL SORU "Master kâr etti mi" DEĞİL. Bütün defter fiyatın
+# gerisinde; Master'ın da eksi olması beklenir. Asıl sorular:
+#   1) Akıllı montaj RASTGELE montajdan iyi mi?      (Master ↔ İkiz)
+#   2) Sınırları gevşetmek işe yarıyor mu?           (Master ↔ Geniş)
+# Bu iki soru ancak yan yana koşan varyantlarla cevaplanır; tek başına
+# bir getiri sayısı hiçbirini cevaplamaz.
+VARYANT = (("KUPON_MASTER_V1", "MASTER", "akıllı · dar"),
+           ("KUPON_GENIS_V1", "GENİŞ", "akıllı · geniş"),
+           ("KUPON_IKIZ_V1", "İKİZ", "RASTGELE · kontrol"))
+
+
+def _oran_farki_z(p1: float, n1: int, p2: float, n2: int) -> float:
+    """İki orantının farkı için z. Örneklem yoksa 0."""
+    if n1 < 1 or n2 < 1:
+        return 0.0
+    se = (p1 * (1 - p1) / n1 + p2 * (1 - p2) / n2) ** 0.5
+    return (p1 - p2) / se if se > 0 else 0.0
+
+
+def kupon_karnesi(conn) -> dict:
+    """Üç varyantın kupon karnesi + Master'ın kalibrasyonu."""
+    out = {"varyantlar": [], "kalibrasyon": None, "karsilastirma": []}
+    bilgi = {}
+    for pid, ad, aciklama in VARYANT:
+        r = conn.execute(
+            "SELECT num_legs, combined_odds, status FROM paper_coupons "
+            "WHERE portfolio_id = ? AND status IN ('won','lost')",
+            (pid,)).fetchall()
+        n = len(r)
+        kaz = sum(1 for x in r if x[2] == "won")
+        roi = sum((float(x[1] or 0) - 1 if x[2] == "won" else -1.0)
+                  for x in r) / n if n else 0.0
+        d = {"pid": pid, "ad": ad, "aciklama": aciklama, "n": n,
+             "p": (kaz / n) if n else 0.0, "roi": roi,
+             "oran": (sum(float(x[1] or 0) for x in r) / n) if n else 0.0,
+             "ayak": (sum(int(x[0] or 0) for x in r) / n) if n else 0.0}
+        out["varyantlar"].append(d)
+        bilgi[pid] = d
+
+    def kiyas(a, b, soru):
+        x, y = bilgi.get(a), bilgi.get(b)
+        if not x or not y or not x["n"] or not y["n"]:
+            return {"soru": soru, "hazir": False,
+                    "not": f"{x['ad'] if x else a} n={x['n'] if x else 0} · "
+                           f"{y['ad'] if y else b} n={y['n'] if y else 0} — "
+                           f"henüz karşılaştırılamaz"}
+        z = _oran_farki_z(x["p"], x["n"], y["p"], y["n"])
+        return {"soru": soru, "hazir": True, "a": x["ad"], "b": y["ad"],
+                "fark_p": x["p"] - y["p"], "fark_roi": x["roi"] - y["roi"],
+                "z": z, "anlamli": abs(z) >= 2.0,
+                # ⚠️ Oran seviyeleri farklıysa isabet farkı tek başına
+                # anlam taşımaz; ekranda ikisi de yazılıyor.
+                "oran_a": x["oran"], "oran_b": y["oran"]}
+
+    out["karsilastirma"] = [
+        kiyas("KUPON_MASTER_V1", "KUPON_IKIZ_V1",
+              "Akıllı montaj rastgeleden iyi mi?"),
+        kiyas("KUPON_GENIS_V1", "KUPON_MASTER_V1",
+              "Sınırları gevşetmek işe yarıyor mu?")]
+
+    # Master'ın DEFTERDEKİ kalibrasyonu: söylediği şans tuttu mu?
+    try:
+        r = conn.execute(
+            "SELECT COUNT(*), AVG(sans), "
+            "       SUM(CASE WHEN durum='kazandi' THEN 1 ELSE 0 END) "
+            "FROM ferhan_kupon WHERE tip='master' "
+            "AND durum IN ('kazandi','kaybetti')").fetchone()
+        n = int(r[0] or 0)
+        if n:
+            soy = float(r[1] or 0)
+            ger = int(r[2] or 0) / n
+            out["kalibrasyon"] = {"n": n, "soylenen": soy, "gercek": ger,
+                                  "fark": ger - soy}
+    except Exception:
+        pass
+    return out
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")

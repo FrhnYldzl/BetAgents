@@ -184,6 +184,54 @@ def olcum(sayfa_basligi):
                     unsafe_allow_html=True)
         return
 
+    # ── 0 · KUPON DEFTERİ KARNESİ — ölçüm birimi KUPON
+    # ⚠️ Kullanıcı (28.11.2026): "tek tek maçları merak etmiyorum artık;
+    # kupon seviyesinde ölçüyorum, çünkü esas değeri yaratan, kupon
+    # işlemine 1 adım kala olan sürecin çıktısı."
+    try:
+        import db as _d
+        import kupon_sinif as KS
+        _c = _d.connect()
+        try:
+            dk = KS.defter_karnesi(_c)
+        finally:
+            _c.close()
+    except Exception as _e:
+        dk = None
+    if dk and dk["toplam"]["n"]:
+        def _sat(ad, v, kalin=False):
+            ks = "ps" if v["roi"] >= 0 else "ng"
+            a = ("<b>" + ad + "</b>") if kalin else ad
+            return ("<tr><td>" + a + "</td><td>" + str(v["n"]) + "</td><td>"
+                    + _pc(v["isabet"]) + "</td><td>" + _pc(v["basabas"])
+                    + "</td><td class='" + ("ps" if v["fark"] >= 0 else "ng")
+                    + "'>" + f"{v['fark']*100:+.1f}".replace(".", ",")
+                    + "p</td><td>" + _sy(v["ort_oran"]) + "</td><td class='"
+                    + ks + "'>" + _ipc(v["roi"]) + "</td></tr>")
+        bas = ("<table class='v2tbl'><thead><tr><th>grup</th><th>n</th>"
+               "<th>isabet</th><th>başabaş</th><th>fark</th>"
+               "<th>ort. oran</th><th>ROI</th></tr></thead><tbody>")
+        gov = bas
+        for s_, v in sorted(dk["risk"].items(),
+                            key=lambda x: -x[1]["roi"]):
+            gov += _sat(KS.SINIF_ETIKET.get(s_, s_), v, True)
+        for a, v in sorted(dk["sekil"].items()):
+            gov += _sat(f"{a} ayak", v)
+        gov += "</tbody></table>"
+        st.markdown(
+            "<div class='v2card'><div class='v2head'><h2>Kupon defteri "
+            "karnesi</h2><div class='hint'>ölçüm birimi KUPON</div></div>"
+            "<div class='v2body'>" + gov +
+            "<div class='dq' style='margin-top:var(--s3);'>"
+            "<b>Risk sınıfı şekilden daha belirleyici.</b> Az riskli "
+            "kuponlar kaç ayaklı olursa olsun başabaşa yakın; orta bant "
+            "hangi şekilde olursa olsun çok daha kötü.<br>"
+            "<b>başabaş</b> = kuponun oranının gerektirdiği isabet "
+            "(1/oran). Fark artıysa kupon fiyatından iyi tutmuş demektir."
+            "<br>⚠️ Hiçbir sınıf artıda değil; <b>az riskli</b> yalnızca "
+            "en az kaybettiren sınıf. Fişteki ★ işareti bunu söyler, "
+            "'kazandırır' demez.</div></div></div>", unsafe_allow_html=True)
+
     # ── 1 · HEDEF BANDI (asıl eksen)
     bantta = sum(x["n"] for x in bant if x["hedef"])
     gov = ("<table class='v2tbl'><thead><tr><th>bant</th><th>n</th>"
