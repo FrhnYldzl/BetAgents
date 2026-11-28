@@ -258,7 +258,18 @@ def uret(adaylar: list[dict], karneler: dict, sekiller=SEKILLER,
 # ----------------------------------------------------------------------
 # DEFTERDEN BESLE
 # ----------------------------------------------------------------------
-def karne_haritasi(conn=None) -> dict:
+# ⚠️ KARNE ÖNBELLEĞİ — ölçüldü (28.11.2026): karne_haritasi TEK ÇAĞRIDA
+# 45 saniye sürüyor (kasa.ajan_karneleri'nin korelasyonlu alt sorgusu).
+# Master kipindeki HER ajan bunu ayrı ayrı ödüyordu: üç kupon ajanı =
+# 135 saniye, üstelik üçü de AYNI tabloyu okuyor.
+# TTL saatlik koşudan kısa (10 dk): tek koşu içinde bir kez hesaplanır,
+# koşular arasında tazelenir. Süresiz önbellek uzun ömürlü worker'da
+# bayat karne servis ederdi — ajan karnesi gün içinde değişir.
+_KARNE_ONBELLEK: dict = {"ts": 0.0, "veri": None}
+KARNE_TTL_SN = 600
+
+
+def karne_haritasi(conn=None, tazele: bool = False) -> dict:
     """{ajan: değerlendirme} — kasa.py'nin ölçümünü kullanır.
 
     ⚠️ YALNIZ GERÇEK AJANLAR. paper_portfolio'da ajan olmayan defterler de
@@ -271,6 +282,10 @@ def karne_haritasi(conn=None) -> dict:
         listenin en tepesine otururdu.
     Ayırıcı agents.PROFILES: bir ajan oradaysa ajandır.
     """
+    import time as _t
+    if (not tazele and _KARNE_ONBELLEK["veri"] is not None
+            and _t.time() - _KARNE_ONBELLEK["ts"] < KARNE_TTL_SN):
+        return _KARNE_ONBELLEK["veri"]
     try:
         import agents
         gercek = set(agents.PROFILES)
@@ -281,6 +296,8 @@ def karne_haritasi(conn=None) -> dict:
         if gercek and d["ajan"] not in gercek:
             continue
         out[d["ajan"]] = d
+    _KARNE_ONBELLEK["veri"] = out
+    _KARNE_ONBELLEK["ts"] = _t.time()
     return out
 
 

@@ -747,6 +747,41 @@ PROFILES: dict[str, dict] = {
         "markets": set(), "fav_min": 0.0, "min_mp": 0.0,
         "min_odds": 1.01, "max_odds": 99.0,
     },
+    "KUPON_GENIS_V1": {
+        # 🧪 DENEY (kullanıcı 28.11.2026): "kendini sınırlıyor olabilir,
+        # bu sınırı da kaldıralım; riskleri projeye göre alabilir ama
+        # başarıyı ölçelim."
+        # Sınır KALDIRILMADI, ÖLÇÜLEBİLİR HALE GETİRİLDİ: Master dar
+        # kalıyor, bu varyant geniş koşuyor, ikisi yan yana ölçülüyor.
+        "name": "KUPON GENİŞ (geniş havuz · deney)",
+        "takim": "kupon", "mode": "master", "model": "MONTAJ",
+        "master_rastgele": False, "gizli_lig": True,
+        # ⚠️ ASIL FARK HAVUZ. Master havuzu ajan olasılığına göre
+        # sıralayıp 18'de kesiyor; sonuç olarak AĞIR FAVORİ DIŞINA HİÇ
+        # bakmıyor (ayak başına ort. oran 1,18). Havuz 40'a çıkınca ayak
+        # başına oran 1,30'a yükseliyor ve kupon sayısı ikiye katlanıyor.
+        # Maks ayak 4'te kalıyor: 5'te süre 1,1 sn → 7,1 sn çıkıyor ve
+        # çıktı değişmiyor (ölçüldü) — saatlik işi şişirmeye değmez.
+        "master_sinirlar": {"havuz_boyu": 40, "ajan_tavan": 4,
+                            "kupon_ici_tavan": 3, "oran_tavan_kat": 1.35},
+        "master_maks_ayak": 4,
+        "hipotez":
+            "Master'ın dar havuzu (18, olasılığa göre sıralı) onu ağır "
+            "favoriye hapsediyor olabilir. Havuz genişlerse daha pahalı "
+            "ayaklar da değerlendirilir ve hedef orana daha az ayakla "
+            "ulaşılır — marj her ayakta yeniden alındığı için AZ AYAK "
+            "daha az marj demektir. Hipotez: geniş havuz, aynı hedefte "
+            "dar havuzdan iyi dönüş verir.",
+        "emeklilik":
+            "60 kupondan sonra: dönüş/TL Master'ınkini geçmiyorsa sınır "
+            "gevşetmesi işe yaramıyor demektir — varyant kapanır, Master "
+            "dar haliyle kalır.",
+        "combo_cap": 99.0, "max_daily": 3, "max_open": 12, "max_tek": 0,
+        "loss_streak": 99, "tek_stake": 0.05, "k3_stake": 0.05,
+        "sort": "edge", "stop_pct": -0.30, "pas_tolerance_days": 14,
+        "markets": set(), "fav_min": 0.0, "min_mp": 0.0,
+        "min_odds": 1.01, "max_odds": 99.0,
+    },
     "KUPON_IKIZ_V1": {
         "name": "KUPON İKİZ (rastgele montaj · kontrol)",
         "takim": "kupon", "mode": "master", "model": "KONTROL",
@@ -2726,9 +2761,13 @@ def _master_kuponlari(prof: dict, tag: str, unit: float) -> list[dict]:
     # Kendi takımının kuponlarını tekrar monte etme
     aday = [a for a in aday
             if PROFILES.get(a.get("ajan"), {}).get("takim") != "kupon"]
+    # ⚠️ Sınırlar PROFİLDEN. Verilmezse kupon_master'ın kendi
+    # varsayılanları koşar (dar) — yani mevcut davranış değişmez.
     kup = KM.uret(aday, karne, en_cok=prof["max_daily"],
                   rastgele=bool(prof.get("master_rastgele")),
-                  bant_tablosu=bant)
+                  bant_tablosu=bant,
+                  maks_ayak=prof.get("master_maks_ayak"),
+                  **(prof.get("master_sinirlar") or {}))
     if not kup:
         print(f"{tag} ⚪ MEŞRU PAS hedef orana ({KM.HEDEF_ORAN:.2f}) oturan "
               f"kombinasyon yok ({len(aday)} aday)")

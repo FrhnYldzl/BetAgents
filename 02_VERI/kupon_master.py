@@ -188,7 +188,10 @@ def kupon_degerlendir(ayaklar: list[dict]) -> dict:
 
 def uret(adaylar: list[dict], karneler: dict, hedef: float = None,
          en_cok: int = 6, rastgele: bool = False,
-         maks_ayak: int = None, bant_tablosu: dict = None) -> list[dict]:
+         maks_ayak: int = None, bant_tablosu: dict = None,
+         havuz_boyu: int = None, ajan_tavan: int = None,
+         kupon_ici_tavan: int = None, oran_tavan_kat: float = None
+         ) -> list[dict]:
     """Hedef orana oturan kombinasyonlar — en yüksek ajan şansından sırayla.
 
     PAS GEÇMEZ: KPI'yi karşılayan yoksa en iyi adaylar yine döner,
@@ -200,8 +203,16 @@ def uret(adaylar: list[dict], karneler: dict, hedef: float = None,
     1,80'e oturan onlarca kombinasyon var; seçimin değeri ancak rastgele
     ikize karşı ölçülür.
     """
+    # ⚠️ SINIRLAR PARAMETRE — ama varsayilanlari DEGISMEDI. Bunlar
+    # olculmus bir yogunlasma sorunu icin konmustu (tek bahis 34 kupona
+    # girmisti). Gevsetmek bir DENEY: KUPON_GENIS_V1 kendi degerleriyle
+    # kosar, Master dar kalir, ikisi yan yana olculur.
     hedef = float(hedef or HEDEF_ORAN)
-    tavan = hedef * ORAN_TAVAN_KAT
+    _tavan_kat = float(oran_tavan_kat or ORAN_TAVAN_KAT)
+    _havuz = int(havuz_boyu or HAVUZ_BOYU)
+    _ajan_tavan = int(ajan_tavan or AJAN_TAVAN)
+    _ici_tavan = int(kupon_ici_tavan or KUPON_ICI_AJAN_TAVAN)
+    tavan = hedef * _tavan_kat
     zengin = []
     for a in adaylar:
         pid = a.get("ajan")
@@ -217,7 +228,7 @@ def uret(adaylar: list[dict], karneler: dict, hedef: float = None,
         return []
     # En olası ayaklar önce — kombinasyon patlamasını sınırla
     zengin.sort(key=lambda x: -x["_p"]["ajan"])
-    havuz = zengin[:HAVUZ_BOYU]
+    havuz = zengin[:_havuz]
 
     bulunan = []
     # Canlıda ayak sayısı DÜŞÜK tutulur: fiyat kayması her ayakta
@@ -228,7 +239,7 @@ def uret(adaylar: list[dict], karneler: dict, hedef: float = None,
             if len({x.get("mac_id") for x in c}) != k:
                 continue              # aynı maçtan iki ayak olmaz
             from collections import Counter as _C
-            if max(_C(x.get("ajan") for x in c).values()) >                     KUPON_ICI_AJAN_TAVAN:
+            if max(_C(x.get("ajan") for x in c).values()) > _ici_tavan:
                 continue              # tek ajanın iddiası katlanmasın
             o = 1.0
             for x in c:
@@ -254,7 +265,7 @@ def uret(adaylar: list[dict], karneler: dict, hedef: float = None,
     out = []
     for x in bulunan:
         pidler = [a.get("ajan") for a in x["ayaklar"]]
-        if any(sayac[p] >= AJAN_TAVAN for p in pidler):
+        if any(sayac[p] >= _ajan_tavan for p in pidler):
             continue
         for p in pidler:
             sayac[p] += 1
@@ -268,7 +279,8 @@ def hedef_merdiveni(adaylar: list[dict], karneler: dict,
                     hedefler=HEDEF_MERDIVENI, her_hedef: int = 3,
                     rastgele: bool = False,
                     maks_ayak: int = None,
-                    bant_tablosu: dict = None) -> list[dict]:
+                    bant_tablosu: dict = None,
+                    sinirlar: dict = None) -> list[dict]:
     """Her hedef orana oturan ALTERNATİFLER — kullanıcı isteği.
 
     Şekil (1'li/2'li/3'lü) değil HEDEF sürücü: "1,80 istiyorum" denince
@@ -285,7 +297,8 @@ def hedef_merdiveni(adaylar: list[dict], karneler: dict,
     for h in hedefler:
         kup = uret(adaylar, karneler, hedef=float(h),
                    en_cok=her_hedef * 3, rastgele=rastgele,
-                   maks_ayak=maks_ayak, bant_tablosu=bant_tablosu)
+                   maks_ayak=maks_ayak, bant_tablosu=bant_tablosu,
+                   **(sinirlar or {}))
         alinan = 0
         for x in kup:
             kimlik = [str(a.get("bet_id") or a.get("mac_id")) for a in x["ayaklar"]]

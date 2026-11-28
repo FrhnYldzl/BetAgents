@@ -100,7 +100,21 @@ def connect():
     Dönen nesne sqlite3.Connection davranışını taklit eder
     (execute/commit/close/read_df + row[0] & row['col']).
     """
+    import os
+
     import db as _dbcore
+    # ⚠️ ORTAM YOLU VARSA ONA UY — yoksa SESSİZ VERİTABANI AYRIŞMASI olur.
+    # Yaşandı (28.11.2026): yerelde BETAGENTS_SQLITE_PATH=ui_onizleme.db
+    # ayarlıyken paper_engine buradan bağlandığı için portföyleri
+    # bahis_agent.db'den (30 Ağustos'tan kalma 38 MB'lık eski dosya)
+    # okuyordu. Adaylar taze anlık görüntüden, portföyler Ağustos'tan —
+    # ajan "limit doldu" deyip PAS geçiyor, yeni ajan ise hiç
+    # bulunamıyordu ("NoneType is not iterable").
+    # Üretimde görünmüyordu: DATABASE_URL varken yol zaten yok sayılıyor,
+    # ikisi de PostgreSQL'e gidiyor. Yani hata YALNIZ ölçüm yaparken
+    # ortaya çıkıyor ve ölçümü sessizce yanlış veriye dayandırıyor.
+    if os.environ.get("BETAGENTS_SQLITE_PATH"):
+        return _dbcore.connect()
     return _dbcore.connect(DB_PATH)
 
 
