@@ -2718,13 +2718,17 @@ def _master_kuponlari(prof: dict, tag: str, unit: float) -> list[dict]:
     try:
         karne = KM.KO.karne_haritasi(conn)
         aday = KM.KO.gunun_adaylari(conn)
+        # ⚠️ Ölçülen bant tablosu olmadan şans fiyattan türer ve şişer.
+        import kalibrasyon as _KB
+        bant = _KB.bant_tablosu(conn)
     finally:
         conn.close()
     # Kendi takımının kuponlarını tekrar monte etme
     aday = [a for a in aday
             if PROFILES.get(a.get("ajan"), {}).get("takim") != "kupon"]
     kup = KM.uret(aday, karne, en_cok=prof["max_daily"],
-                  rastgele=bool(prof.get("master_rastgele")))
+                  rastgele=bool(prof.get("master_rastgele")),
+                  bant_tablosu=bant)
     if not kup:
         print(f"{tag} ⚪ MEŞRU PAS hedef orana ({KM.HEDEF_ORAN:.2f}) oturan "
               f"kombinasyon yok ({len(aday)} aday)")

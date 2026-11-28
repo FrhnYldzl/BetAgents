@@ -252,8 +252,10 @@ def job_kupon_orkestra():
                              if not KM._kontrol_mu(a.get("ajan"))]
                 # Canlıda hedef tek basamak ve ayak sayısı düşük: fiyat
                 # kayması her ayakta birikiyor.
+                import kalibrasyon as _KB
                 canli = KM.hedef_merdiveni(canli_oyn, kr, hedefler=(1.60,),
-                                           her_hedef=4, maks_ayak=3)
+                                           her_hedef=4, maks_ayak=3,
+                                           bant_tablosu=_KB.bant_tablosu(c))
             except Exception as e:
                 canli, n2 = [], 0
                 print(f"[{_ts()}] KUPON CANLI HATA: {e}")
@@ -270,7 +272,12 @@ def job_kupon_orkestra():
                 # HEDEF MERDİVENİ — 1,60 · 1,80 · 2,00 için ayrı
                 # alternatifler. Kullanıcı: "alternatifli olabilir ama
                 # önemli olan hedefi gerçekleştirmeye yönelik olması".
-                kmk = KM.hedef_merdiveni(oynanabilir, kr, her_hedef=3)
+                # ⚠️ BANT TABLOSU ŞART. Verilmezse taban ölçüme
+                # değil fiyata düşer ve kupon şansı yine şişer
+                # (ölçüldü 28.11.2026: söylenen %48,2 → gerçek %35,3).
+                import kalibrasyon as KB
+                kmk = KM.hedef_merdiveni(oynanabilir, kr, her_hedef=3,
+                                         bant_tablosu=KB.bant_tablosu(c))
                 seri = DN.seri_haritasi(c)
                 onayli, red = [], 0
                 for x in kmk:

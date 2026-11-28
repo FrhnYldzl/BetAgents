@@ -47,6 +47,7 @@ THIS_DIR = Path(__file__).resolve().parent
 if str(THIS_DIR) not in sys.path:
     sys.path.insert(0, str(THIS_DIR))
 
+import kalibrasyon as KB  # noqa: E402
 import kupon_orkestra as KO  # noqa: E402
 
 # ── HEDEF ve KPI (kullanıcı kararı 15.11.2026) ───────────────────────
@@ -98,7 +99,7 @@ def _kontrol_mu(pid: str) -> bool:
     return "JOKER" in str(pid or "").upper()
 
 
-def ayak_olasiliklari(aday: dict, karne: dict) -> dict:
+def ayak_olasiliklari(aday: dict, karne: dict, tablo: dict = None) -> dict:
     """Bir ayağın üç olasılığı: piyasa · ajan · alt sınır.
 
     ⚠️ İKİ FARKLI TABAN — karıştırılırsa marj İKİ KEZ düşülür.
@@ -114,6 +115,23 @@ def ayak_olasiliklari(aday: dict, karne: dict) -> dict:
         ölçülüyor — marjı zaten İÇİNDE taşıyor. Üstüne bir de marj
         düzeltmesi yapmak çift sayımdır. (kupon_orkestra'da aynı kural
         doğru yazılıydı; burada bozulmuştu.)
+
+    ⚠️ 28.11.2026 — TABAN DEĞİŞTİ. Yukarıdaki "1/oran + kenar" kuralı
+    ölçümle çürüdü (defter n=453):
+        master  söylenen %48,2 → gerçek %35,3   (−12,9 puan)
+        normal  söylenen %53,6 → gerçek %66,4   (+12,8 puan)
+    Master TEK BAŞINA ters yönde sapıyordu. Birleştirme sağlamdı
+    (gerçek %35,3 ≈ bağımsız ayaktan beklenen %37,5); bozuk olan tabandı:
+    ayağın fiyatını YENECEĞİ varsayılıyordu, oysa master ayakları fiyatın
+    9,3 puan GERİSİNDE (isabet %72,0 · ham ima %81,3).
+
+    Yeni taban: aynı FİYAT BANDINDA ölçülen gerçekleşme oranı
+    (`kalibrasyon.taban`). O sayı marjı da, ajanların toplu becerisini de
+    zaten içinde taşır — üstüne kenar EKLENMEZ.
+
+    Ajanın kendi kenarı otomatik uygulanmıyor: bir ajan ancak KENDİ
+    bandının ölçülen oranını anlamlı şekilde geçtiğini gösterirse kenar
+    hak eder. 28.11.2026 itibarıyla hiçbiri geçmiyor.
     """
     o = float(aday["oran"])
     ham = 1.0 / o
@@ -121,16 +139,22 @@ def ayak_olasiliklari(aday: dict, karne: dict) -> dict:
     piyasa = ham / max(ima, 1.0)
     n = int(karne.get("n") or 0)
     yeterli = bool(karne.get("yeterli"))
-    kenar = float(karne.get("kenar") or 0.0) if yeterli else 0.0
-    kenar_alt = float(karne.get("kenar_alt") or 0.0) if yeterli else 0.0
+    t = KB.taban(o, tablo or {}, ima)
 
     def kirp(x):
         return min(0.99, max(0.01, x))
+    # alt sınır: ölçülen bandın binom alt sınırı (1,96 SE). Ölçüm yoksa
+    # tabanın kendisi — uydurma bir "temkinli" sayı üretilmez.
+    if t["kaynak"] == "olcum" and t["n"] > 0:
+        se = (t["p"] * (1 - t["p"]) / t["n"]) ** 0.5
+        alt = t["p"] - 1.96 * se
+    else:
+        alt = t["p"]
     return {"piyasa": kirp(piyasa),
-            # Kanıt yoksa ajan tabanı da piyasa tabanıdır: uydurma yok.
-            "ajan": kirp(ham + kenar) if yeterli else kirp(piyasa),
-            "alt": kirp(ham + kenar_alt) if yeterli else kirp(piyasa),
-            "n": n, "yeterli": yeterli}
+            "ajan": kirp(t["p"]),
+            "alt": kirp(alt),
+            "n": n, "yeterli": yeterli,
+            "taban": t["kaynak"], "taban_n": t["n"]}
 
 
 def _etiket(ayaklar: list[dict]) -> str:
@@ -164,7 +188,7 @@ def kupon_degerlendir(ayaklar: list[dict]) -> dict:
 
 def uret(adaylar: list[dict], karneler: dict, hedef: float = None,
          en_cok: int = 6, rastgele: bool = False,
-         maks_ayak: int = None) -> list[dict]:
+         maks_ayak: int = None, bant_tablosu: dict = None) -> list[dict]:
     """Hedef orana oturan kombinasyonlar — en yüksek ajan şansından sırayla.
 
     PAS GEÇMEZ: KPI'yi karşılayan yoksa en iyi adaylar yine döner,
@@ -187,7 +211,8 @@ def uret(adaylar: list[dict], karneler: dict, hedef: float = None,
         if o <= 1.01:
             continue
         k = karneler.get(pid) or {}
-        zengin.append({**a, "oran": o, "_p": ayak_olasiliklari(a, k)})
+        zengin.append({**a, "oran": o,
+                       "_p": ayak_olasiliklari(a, k, bant_tablosu)})
     if not zengin:
         return []
     # En olası ayaklar önce — kombinasyon patlamasını sınırla
@@ -242,7 +267,8 @@ def uret(adaylar: list[dict], karneler: dict, hedef: float = None,
 def hedef_merdiveni(adaylar: list[dict], karneler: dict,
                     hedefler=HEDEF_MERDIVENI, her_hedef: int = 3,
                     rastgele: bool = False,
-                    maks_ayak: int = None) -> list[dict]:
+                    maks_ayak: int = None,
+                    bant_tablosu: dict = None) -> list[dict]:
     """Her hedef orana oturan ALTERNATİFLER — kullanıcı isteği.
 
     Şekil (1'li/2'li/3'lü) değil HEDEF sürücü: "1,80 istiyorum" denince
@@ -259,7 +285,7 @@ def hedef_merdiveni(adaylar: list[dict], karneler: dict,
     for h in hedefler:
         kup = uret(adaylar, karneler, hedef=float(h),
                    en_cok=her_hedef * 3, rastgele=rastgele,
-                   maks_ayak=maks_ayak)
+                   maks_ayak=maks_ayak, bant_tablosu=bant_tablosu)
         alinan = 0
         for x in kup:
             kimlik = [str(a.get("bet_id") or a.get("mac_id")) for a in x["ayaklar"]]
@@ -282,11 +308,12 @@ def gunun_kuponlari(conn=None, hedef: float = None, en_cok: int = 6) -> dict:
     try:
         karne = KO.karne_haritasi(conn)
         aday = KO.gunun_adaylari(conn)
+        bant = KB.bant_tablosu(conn)
     finally:
         if kapat:
             conn.close()
     oynanabilir = [a for a in aday if not _kontrol_mu(a.get("ajan"))]
-    kup = uret(oynanabilir, karne, hedef, en_cok)
+    kup = uret(oynanabilir, karne, hedef, en_cok, bant_tablosu=bant)
     return {
         "kuponlar": kup,
         "hedef": float(hedef or HEDEF_ORAN),
@@ -374,32 +401,48 @@ def kendi_testi() -> list[str]:
         if not (1.80 <= x["oran"] <= 1.80 * ORAN_TAVAN_KAT + 1e-9):
             hata.append(f"bant dışı kupon: oran {x['oran']:.3f}")
             break
-    # 3) Üç olasılık sıralı olmalı: alt ≤ ajan, ve kenar artıysa ajan > piyasa
+    # 3) Üç olasılık sıralı olmalı: alt ≤ ajan
     if r:
         x = r[0]
         if not (x["sans_alt"] <= x["sans_ajan"] + 1e-9):
             hata.append("alt sınır ajan şansından büyük")
-        if not (x["sans_ajan"] > x["sans_piyasa"]):
-            hata.append("artı kenarda ajan şansı piyasayı geçmeli")
-    # 3b) ÇİFT MARJ SAYIMI — kanıtlı ajanın tabanı HAM 1/oran olmalı,
-    #     marjsızlaştırılmış değil. kasa'nın kenarı ham fiyata göre
-    #     ölçülüyor; marjsız tabana eklemek marjı iki kez düşer.
-    #     Gerçek vaka: EŞİK isabet %84,2 · ort oran 1,21 → kenar
-    #     = 0,842 − 1/1,21 = +0,016. Doğru hesap 1/1,21 + 0,016 = 0,842.
-    #     Yanlış hesap (1/1,21)/1,166 + 0,016 = 0,725 — 11,7 puan eksik.
+    # 3b) ⚠️ TABAN ÖLÇÜMDEN GELİR (28.11.2026'da değişti).
+    #     Eskiden "ham 1/oran + kenar" idi; ölçüm çürüttü:
+    #       master söylenen %48,2 → gerçek %35,3 (−12,9 puan)
+    #       master ayakları isabet %72,0 · ham ima %81,3 (−9,3 puan)
+    #     Yani ayak fiyatın GERİSİNDEyken üstüne kenar ekleniyordu.
+    #     Artık taban, aynı bantta ÖLÇÜLEN orandır.
+    #     Gerçek vaka: 1,21'lik ayak, 1,20 bandı ölçülen %68,5.
+    #     Doğru taban 0,685. Eski kural 1/1,21 + kenar = 0,842 verirdi.
+    tbl = {1.20: {"n": 874, "isabet": 0.685}}
     a, k = ay("E_V1", 1.21, 11, kenar=0.016, yeterli=True, ima=1.166)
-    p = ayak_olasiliklari(a, k)
-    bek = 1.0 / 1.21 + 0.016
-    if abs(p["ajan"] - bek) > 1e-9:
-        hata.append(f"kanıtlı ajanda çift marj sayımı: {p['ajan']:.4f} "
-                    f"≠ {bek:.4f}")
-    if not (p["piyasa"] < p["ajan"]):
-        hata.append("marjsız piyasa tabanı ajan tabanından büyük olmamalı")
-    # 4) Kanıtsız ajanda kenar UYGULANMAMALI
+    p = ayak_olasiliklari(a, k, tbl)
+    if abs(p["ajan"] - 0.685) > 1e-9:
+        hata.append(f"taban ölçümden gelmedi: {p['ajan']:.4f} ≠ 0,685")
+    if p["ajan"] >= 1.0 / 1.21:
+        hata.append("taban hâlâ ham fiyatın üstünde — şişme sürüyor")
+    if p.get("taban") != "olcum":
+        hata.append(f"taban kaynağı 'olcum' değil: {p.get('taban')}")
+    # alt sınır ölçülen tabanın ALTINDA olmalı (binom belirsizliği)
+    if not (p["alt"] < p["ajan"]):
+        hata.append("ölçülen bantta alt sınır tabana eşit çıktı")
+    # 3c) Bandın ölçümü yoksa UYDURMA YOK: fiyat tabanına düşer
+    p2 = ayak_olasiliklari(a, k, {})
+    if p2.get("taban") != "fiyat":
+        hata.append("ölçümsüz bantta fiyat tabanına düşülmedi")
+    if abs(p2["ajan"] - p2["piyasa"]) > 1e-9:
+        hata.append("ölçüm yokken ajan tabanı piyasadan ayrıldı — "
+                    "kanıtsız iddia")
+    # 4) Kanıtsız ajanda da kenar UYGULANMAMALI (kural korunuyor)
     a, k = ay("X_V1", 1.50, 9, kenar=0.20, yeterli=False)
-    p = ayak_olasiliklari(a, k)
+    p = ayak_olasiliklari(a, k, {})
     if abs(p["ajan"] - p["piyasa"]) > 1e-9:
         hata.append("kanıtsız ajanın kenarı uygulandı")
+    # 4b) ⚠️ KANITLI ajanın kenarı da ARTIK OTOMATİK EKLENMİYOR.
+    #     Ölçülmüş bant varken ajanın iddiası tabanı değiştirmemeli.
+    a2, k2 = ay("Z_V1", 1.21, 12, kenar=0.20, yeterli=True, ima=1.166)
+    if abs(ayak_olasiliklari(a2, k2, tbl)["ajan"] - 0.685) > 1e-9:
+        hata.append("kanıtlı ajanın kenarı ölçülen tabanı kaydırdı")
     # 5) Aynı maçtan iki ayak olmamalı
     b1, kb1 = ay("B1_V1", 1.35, 7)
     b2, kb2 = ay("B2_V1", 1.35, 7)
