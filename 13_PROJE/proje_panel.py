@@ -104,38 +104,52 @@ def parametreler(sayfa_basligi):
 def aylik_plan(sayfa_basligi):
     o = _olcum()
     ol_y = o["tum_yield"] if (o["ok"] and o["tum_n"]) else 0.0
-    sayfa_basligi("2027 Plan",
-                  "Aylık hedef, stake ve bankroll — plan yield'i ile "
-                  "ÖLÇÜLEN yield yan yana.",
-                  [{"ad": "Yıl hedefi",
-                    "deger": _tl(sum(x[2] for x in PV.AYLIK))},
-                   {"ad": "Plan yield", "deger": _pc(PV.PLAN_YIELD, 0)},
+    sayfa_basligi("Plan",
+                  "Önce kanıt, sonra para — plan ölçüme oturtuldu.",
+                  [{"ad": "Plan p (ölçülen)", "deger": _pc(PV.PLAN_P)},
+                   {"ad": "Plan oran", "deger": f"{PV.PLAN_ORAN:.2f}"},
+                   {"ad": "Plan yield", "deger": _pc(PV.PLAN_YIELD, 2)},
                    {"ad": "Ölçülen yield", "deger": _pc(ol_y),
-                    "cls": "ps" if ol_y > 0 else "ng"}])
+                    "cls": "ps" if ol_y > 0 else "ng"},
+                   {"ad": "Risk tavanı",
+                    "deger": f"{PV.RISK_TAVANI:.2f}"}])
+    st.markdown(
+        "<div class='v2card'><div class='v2body'><div class='dq'>"
+        "<b>Plan 28.11.2026'da ölçüme oturtuldu.</b> İlk plan "
+        f"p={_pc(PV.ILK_PLAN_P, 0)} · oran {PV.ILK_PLAN_ORAN:.2f} · yield "
+        f"{_pc(PV.ILK_PLAN_YIELD, 0)} varsayıyordu. " + PV.ILK_PLAN_NOT +
+        "<br>Yeni plan ölçülen <b>az riskli</b> sınıfa dayanıyor: "
+        f"p={_pc(PV.PLAN_P)} · oran {PV.PLAN_ORAN:.2f} · yield "
+        f"{_pc(PV.PLAN_YIELD, 2)} "
+        f"(%95 aralığı {_pc(PV.YIELD_ALT, 1)}…{_pc(PV.YIELD_UST, 1)}).<br>"
+        "<b>Bu bir kâr vaadi değil.</b> Az riskli sınıf da eksi; yalnızca "
+        "başabaştan ayırt edilemeyecek kadar yakın. Bu yüzden plandaki "
+        "para hedefleri <b>sıfır</b>: önce ileri ölçümde artı bir kenar "
+        "gösterilecek, para hedefi ondan sonra TÜRETİLECEK."
+        "</div></div></div>", unsafe_allow_html=True)
     plan = PV.aylik_hesap(PV.PLAN_YIELD)
     gercek = PV.aylik_hesap(ol_y)
     gov = ("<table class='v2tbl'><thead><tr><th>ay</th><th>faz</th>"
-           "<th>hedef</th><th>kupon</th><th>PLAN stake</th>"
-           "<th>PLAN bankroll</th><th>ÖLÇÜLEN yield ile</th></tr></thead>"
-           "<tbody>")
-    for p, g in zip(plan, gercek):
-        sag = (_tl(g["stake"]) if g["gecerli"]
-               else "<span class='ng'>hesaplanamaz</span>")
+           "<th>kupon/ay</th><th>para hedefi</th><th>amaç</th>"
+           "</tr></thead><tbody>")
+    for p in plan:
+        ph = (_tl(p["hedef"]) if p["hedef"]
+              else "<span style='opacity:.6;'>kanıt bekliyor</span>")
         gov += (f"<tr><td><b>{p['ay']}</b></td><td style='opacity:.7;'>"
-                f"{p['faz']}</td><td>{_tl(p['hedef'])}</td>"
-                f"<td>{p['kupon']}</td><td>{_tl(p['stake'])}</td>"
-                f"<td>{_tl(p['bankroll'])}</td><td>{sag}</td></tr>")
+                f"{p['faz']}</td><td>{p['kupon']}</td><td>{ph}</td>"
+                f"<td style='text-align:left;opacity:.8;'>{p['amac']}</td>"
+                f"</tr>")
     gov += "</tbody></table>"
     st.markdown("<div class='v2card'><div class='v2body'>" + gov +
                 "<div class='sb' style='margin-top:var(--s3);'>"
-                "Stake = hedef ÷ (kupon × yield) × güvenlik payı "
-                f"({PV.GUVENLIK_PAYI}). Bankroll = stake × "
-                f"{PV.BANKROLL_KATSAYI}.<br>"
-                "<b>Ölçülen yield eksi olduğu sürece sağ sütun sayı "
-                "üretmez</b> — eksi yield'de formül negatif stake verir ve "
-                "'ne kadar oynayayım' sorusunun cevabı bir sayı değil, "
-                "'oynama'dır. Sayı uydurmak kaybeden bir sisteme para "
-                "ölçmek olurdu.</div></div></div>", unsafe_allow_html=True)
+                "<b>Para hedefi kanıt gelene kadar sıfır.</b> Eksi "
+                "yield'de hedef yazmak, matematiksel olarak "
+                "tutturulamayacak bir sayıyı plana koymaktır — ilk planın "
+                "hatası tam buydu.<br>Kanıt geldiğinde stake şu formülle "
+                "TÜRETİLİR: hedef ÷ (kupon × ölçülen yield) × güvenlik "
+                f"payı ({PV.GUVENLIK_PAYI}); bankroll = stake × "
+                f"{PV.BANKROLL_KATSAYI}.</div></div></div>",
+                unsafe_allow_html=True)
 
 
 # ──────────────────────────────────────────────────────────────────

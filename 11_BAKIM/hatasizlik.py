@@ -229,6 +229,26 @@ def asama_sayfa() -> None:
                   f"app_v2._TR_FARK={a} ≠ kupon_fisi.TR_FARKI_SAAT={b}")
     except Exception as e:
         _ekle("2 SAYFA", "saat dilimi tutarlılığı", KALDI, _kisa(e))
+    # ⚠️ KILL-SWITCH EŞİĞİ TEK SAYI OLMALI. finans.py kuralı UYGULAR,
+    # proje_veri.py kuralı YAZAR. Ayrışırlarsa Kurallar sayfası bir eşik
+    # yazarken kod başka eşikle karar verir — kullanıcı neye göre
+    # durdurulduğunu anlayamaz.
+    try:
+        import finans as _F
+        import proje_veri as _PV
+        _ciftler = ((_F.KS1_ESIK, _PV.KS1_ESIK, "K-S1"),
+                    (_F.KS2_ESIK, _PV.KS2_ESIK, "K-S2"),
+                    (_F.KS1_PENCERE, _PV.KS1_PENCERE, "K-S1 pencere"),
+                    (_F.KS2_PENCERE, _PV.KS2_PENCERE, "K-S2 pencere"))
+        _fark = [ad for a, b, ad in _ciftler if a != b]
+        if _fark:
+            _ekle("2 SAYFA", "kill-switch tutarlılığı", KALDI,
+                  "finans ile proje_veri ayrışmış: " + ", ".join(_fark))
+        else:
+            _ekle("2 SAYFA", "kill-switch tutarlılığı", GECTI,
+                  f"%{_F.KS1_ESIK*100:.0f} / %{_F.KS2_ESIK*100:.0f}")
+    except Exception as e:
+        _ekle("2 SAYFA", "kill-switch tutarlılığı", KALDI, _kisa(e))
     for bolum, sayfalar in APP.SAYFA_TANIM:
         for giris in sayfalar:
             ad, fn = giris[0], giris[1]

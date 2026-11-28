@@ -1,154 +1,192 @@
 """
-PROJE 2027 · PLAN VERİSİ — Excel'den alınan SABİT plan
-========================================================
-Kaynak: Iddaa_Bet_Agent_2027_Proje_Plani.xlsx (kullanıcı, 11.11.2026)
+PROJE · PLAN VERİSİ — ÖLÇÜME OTURTULMUŞ SÜRÜM (28.11.2026)
+============================================================
+Kullanıcı kararı 28.11.2026:
+  "Proje daha hırslı olduğunu görmüş olduk; daha az hırslı, daha düşük
+   getirili ama daha az riskli bir yere taşıyabiliriz. Portföy mantığı
+   gibi deniyoruz, açık sistem, geri besleme ile ilerliyoruz."
+  "Proje parametrelerini ve planı değiştirebilirsin; gerçekçi şekilde
+   beklenti ve operasyonları yönetelim."
 
-⚠️ BURADAKİ SAYILAR PLANIN KENDİSİDİR, ÖLÇÜM DEĞİL.
-Planın varsaydığı p ve yield bilerek SABİT tutuluyor ki panel
-"plan ne diyordu / gerçekte ne oldu" karşılaştırmasını yapabilsin.
-Ölçülen değerler `02_VERI/finans.py` ve `ferhan_kupon` defterinden gelir.
+⚠️ İLK PLAN NEDEN DEĞİŞTİ — ölçümle, tahminle değil:
+    ilk plan varsayımı   p = 0,90 · oran 1,80 · yield +%62
+    ölçülen (plan bandı) p = 0,36 · oran 1,75 · ROI  −%38,4   (n=555)
+Planın hedeflediği 1,50–2,20 bandı, ölçülen EN KÖTÜ banttır.
+Sunulan 990 kupon KUPON düzeyinde ölçüldüğünde:
+    az riskli  <1,50   n=380 · p %77,1 · ROI  −%1,6
+    orta  1,50-2,20    n=555 · p %35,9 · ROI −%38,4
+    yüksek     >2,20   n= 55 · p %27,3 · ROI −%14,6
 
-⚠️ PLANIN MOTOR PARAMETRESİ ÖLÇÜMLE ÇELİŞİYOR — ölçüldü (15.11.2026):
-    plan        p = 0,90 · o = 1,80 · yield = +%62
-    ölçülen     p = 0,4934 · ROI = −%12,6  (plan bandı 1,60-2,00, n=758)
-41 puanlık fark. Panel bunu saklamaz, yan yana gösterir.
+Bu sürüm planı AZ RİSKLİ sınıfın ölçülen davranışına oturtur.
+⚠️ Ve bu KÂR VAADİ DEĞİLDİR: az riskli sınıf da eksidir (−%1,6), yalnızca
+başabaştan ayırt edilemeyecek kadar yakındır (%95 aralığı −%6,0…+%4,9).
+Planın hedefi bu yüzden PARA değil, KANIT: önce ileri ölçümde artı bir
+kenar göster, para hedefi ancak ondan sonra anlam kazanır.
 """
 from __future__ import annotations
 
-# ── Parametreler sayfası ─────────────────────────────────────────────
-PLAN_P = 0.90
-PLAN_ORAN = 1.80
-PLAN_YIELD = PLAN_P * PLAN_ORAN - 1.0        # 0,62
+import math
+
+# ── ARŞİV: İLK PLAN (28.11.2026'da bırakıldı) ───────────────────────
+# Silinmiyor; "ne vaat edilmişti, ölçüm ne dedi" karşılaştırması için
+# duruyor. Proje · 2027 Plan sayfası ikisini yan yana gösterir.
+ILK_PLAN_P = 0.90
+ILK_PLAN_ORAN = 1.80
+ILK_PLAN_YIELD = ILK_PLAN_P * ILK_PLAN_ORAN - 1.0        # +0,62
+ILK_PLAN_NOT = (
+    "p=0,90 · oran 1,80 · yield +%62 varsayıyordu. O bandın ölçülen "
+    "karnesi: p=%35,9 · ROI −%38,4 (n=555). Varsayım 54 puan uzaktaydı.")
+
+# ── ÖLÇÜLEN TEMEL (az riskli sınıf, 28.11.2026) ─────────────────────
+OLCUM_N = 380
+PLAN_P = 0.771          # ölçülen isabet
+PLAN_ORAN = 1.29        # ölçülen ortalama kupon oranı
+PLAN_YIELD = PLAN_P * PLAN_ORAN - 1.0                    # ≈ −0,005
+# Sınıf p'sinin belirsizliği (binom): yield aralığını bundan türetiyoruz.
+OLCUM_SE = math.sqrt(PLAN_P * (1 - PLAN_P) / OLCUM_N)
+YIELD_ALT = (PLAN_P - 1.96 * OLCUM_SE) * PLAN_ORAN - 1.0
+YIELD_UST = (PLAN_P + 1.96 * OLCUM_SE) * PLAN_ORAN - 1.0
+
+# Risk tavanı: kupon oranı bu sınırın ALTINDA kalır (ölçülen kırılma).
+RISK_TAVANI = 1.50
+
 GUVENLIK_PAYI = 1.15
 BANKROLL_KATSAYI = 10
-BASLANGIC_SERMAYE = 3000      # Ocak merdiven (3 × 1.000)
-MERDIVEN_BIRIM = 1000
-MERDIVEN_ADET = 3
-MERDIVEN_BASAMAK = 3
+BASLANGIC_SERMAYE = 3000
 YEDEK_SERMAYE = 6000
 VERGI_ORANI = 0.20
-KS1_PENCERE, KS1_ESIK = 20, 0.75
-KS2_PENCERE, KS2_ESIK = 40, 0.70
+
+# ⚠️ KILL-SWITCH EŞİKLERİ YENİDEN TÜRETİLDİ.
+# Eski eşikler (%75 / %70) p=0,90 varsayımına göre konmuştu. Ölçülen
+# sınıfta p=%77,1; o eşikler ŞANS ESERİ %41 ve %14 olasılıkla yanıyordu
+# — yani alarm değil gürültüydüler. Yeni eşikler sınıf p'sinin 2
+# standart hata altında: gerçek bir bozulmayı gösterir, dalgalanmayı
+# değil.
+KS1_PENCERE = 20
+KS2_PENCERE = 40
+KS1_ESIK = round(PLAN_P - 2 * math.sqrt(PLAN_P * (1 - PLAN_P) / KS1_PENCERE), 2)
+KS2_ESIK = round(PLAN_P - 2 * math.sqrt(PLAN_P * (1 - PLAN_P) / KS2_PENCERE), 2)
+
+# İleri ölçüm sınırı — kural bu veriden çıkarıldı, sınavı sonrası.
+ILERI_TARIH = "2026-11-28"
 
 PARAMETRE_ACIKLAMA = [
     ("Kupon isabet oranı (p)", PLAN_P,
-     "Çoklu kupon bazında isabet. Defterden ölçülür, elle girilmez."),
-    ("Efektif kupon oranı (o)", PLAN_ORAN, "1,60–2,00 bandında kal."),
-    ("Kupon başına yield", PLAN_YIELD, "p×o−1. Beklenen kâr / stake."),
+     f"ÖLÇÜLEN (az riskli sınıf, n={OLCUM_N}). Varsayım değil."),
+    ("Efektif kupon oranı (o)", PLAN_ORAN,
+     "ÖLÇÜLEN ortalama. Hedef değil, sınıfın doğal seviyesi."),
+    ("Risk tavanı", RISK_TAVANI,
+     "Kupon oranı bunun ALTINDA kalır. Hedef tutturma yok."),
+    ("Kupon başına yield", PLAN_YIELD,
+     f"p×o−1. %95 aralığı {YIELD_ALT*100:+.1f}%…{YIELD_UST*100:+.1f}% — "
+     f"başabaştan ayırt edilemiyor."),
     ("Güvenlik payı", GUVENLIK_PAYI, "Stake %15 fazla."),
     ("Bankroll katsayısı", BANKROLL_KATSAYI, "Masada = stake × bu."),
-    ("Merdiven birimi", MERDIVEN_BIRIM, "Her merdivenin başlangıç stake'i."),
-    ("Paralel merdiven", MERDIVEN_ADET, "Aynı anda yürüyen merdiven."),
-    ("Merdiven basamağı", MERDIVEN_BASAMAK, "Ardışık all-in kupon."),
     ("Vergi oranı", VERGI_ORANI, "Şans oyunu ikramiye kesintisi."),
-    ("Kill-switch 1 (son 20)", KS1_ESIK, "Altına inerse stake yarıya."),
-    ("Kill-switch 2 (son 40)", KS2_ESIK, "Altına inerse DUR."),
+    ("Kill-switch 1 (son 20)", KS1_ESIK,
+     "ÖLÇÜLEN p − 2SE. Eski %75 eşiği şansa bağlı %41 yanıyordu."),
+    ("Kill-switch 2 (son 40)", KS2_ESIK,
+     "ÖLÇÜLEN p − 2SE. Eski %70 eşiği şansa bağlı %14 yanıyordu."),
 ]
 
-# ── 2027 Plan sayfası: (ay, faz, hedef brüt kâr, kupon/ay) ───────────
+# ── PLAN: ÖNCE KANIT, SONRA PARA ────────────────────────────────────
+# (ay, faz, para hedefi, kupon/ay, amaç)
+# ⚠️ Para hedefi KANIT GELENE KADAR SIFIR. Eksi yield'de para hedefi
+# koymak, matematiksel olarak tutturulamayacak bir sayıyı plana yazmaktır
+# — ilk planın hatası tam buydu.
 AYLIK = [
-    ("Ocak", "Faz 1 — Merdiven", 10000, 9),
-    ("Şubat", "Faz 2 — Flat", 15000, 60),
-    ("Mart", "Faz 2 — Flat", 20000, 60),
-    ("Nisan", "Faz 2 — Flat", 40000, 60),
-    ("Mayıs", "Faz 3 — 2x büyüme", 80000, 90),
-    ("Haziran", "Faz 3 — 2x büyüme", 160000, 90),
-    ("Temmuz", "Faz 3 — 2x büyüme", 320000, 120),
-    ("Ağustos", "Faz 3 — 2x büyüme", 640000, 120),
-    ("Eylül", "Faz 3 — 2x büyüme", 1280000, 120),
-    ("Ekim", "Faz 4 — Tavan", 1280000, 120),
-    ("Kasım", "Faz 4 — Tavan", 1280000, 120),
-    ("Aralık", "Faz 4 — Tavan", 1280000, 120),
+    ("Aralık", "Faz 1 — İleri ölçüm", 0, 120,
+     "Az riskli üretim koşar, SONUÇ BEKLENİR. Kağıt üzerinde."),
+    ("Ocak", "Faz 1 — İleri ölçüm", 0, 120,
+     "150+ sonuçlanmış kuponda ileri yield ölçülür."),
+    ("Şubat", "Faz 2 — Karar", 0, 120,
+     "İleri yield'in %95 alt sınırı artı mı? Değilse Faz 1 sürer."),
+    ("Mart", "Faz 3 — Küçük gerçek para", 0, 120,
+     "Yalnız kanıt varsa: en küçük birimle prova."),
+    ("Nisan", "Faz 3 — Küçük gerçek para", 0, 120,
+     "Ölçülen yield ile stake hesaplanır; hedef ondan TÜRER."),
+    ("Mayıs", "Faz 4 — Ölçülü büyüme", 0, 150,
+     "Büyüme yalnız ölçülen kenar kadar."),
+    ("Haziran", "Faz 4 — Ölçülü büyüme", 0, 150, "Aynı disiplin."),
+    ("Temmuz", "Faz 4 — Ölçülü büyüme", 0, 150, "Aynı disiplin."),
+    ("Ağustos", "Faz 4 — Ölçülü büyüme", 0, 150, "Aynı disiplin."),
+    ("Eylül", "Faz 4 — Ölçülü büyüme", 0, 180, "Aynı disiplin."),
+    ("Ekim", "Faz 4 — Ölçülü büyüme", 0, 180, "Aynı disiplin."),
+    ("Kasım", "Faz 5 — Yıl kapanışı", 0, 180,
+     "Yıl özeti: kenar var mı, nerede, ne kadar?"),
 ]
 
-# ── Görevler sayfası ─────────────────────────────────────────────────
 GOREVLER = [
-    ("0.1", "Faz 0", "Bet agent logundan kupon bazlı p ve ortalama efektif "
-     "oranı çıkar", "Son 150+ kuponda p ve o hesaplanmış", "YAZILIM"),
-    ("0.2", "Faz 0", "Spor Toto / bayi kupon üst limiti ve maksimum kazanç "
-     "limitini öğren", "Üç rakam Kurallar sayfasına yazıldı", "Ferhan"),
-    ("0.3", "Faz 0", "Ayrı bahis hesabı belirle, günlük paradan ayır",
-     "Hesap açık, 9.000 ₺ aktarılmış", "Ferhan"),
-    ("0.4", "Faz 0", "Kupon Defteri'ni kullanmaya başla",
-     "En az 20 kupon işlenmiş, rolling p görünüyor", "Ferhan"),
-    ("0.5", "Faz 0", "Ajana 'kupon oranı 1,60–2,00' ve günlük kısıt ver",
-     "Kuponların %90+'ı bantta", "YAZILIM"),
-    ("1.1", "Faz 1", "3 paralel merdiven başlat (3 × 1.000)",
-     "9 kupon oynandı, sonuçlar deftere işlendi", "Ferhan"),
-    ("1.2", "Faz 1", "Döngü sonu kuralı: brüt < 10.000 ise yedekten yeni "
-     "döngü", "Toplam brüt ≥ 10.000 veya 3 döngü tamam", "Ferhan"),
-    ("1.3", "Faz 1", "Ocak kapanış: 10.000 cebe, Şubat bankroll'u bırak",
-     "Nakit Akışı Ocak satırı dolduruldu", "Ferhan"),
-    ("1.4", "Faz 1", "Ocak kupon p'sini hesapla, planla karşılaştır",
-     "Fark > 5 puan ise plan güncellendi", "YAZILIM"),
-    ("2.1", "Faz 2", "Stake'i plandan al, ay boyunca sabit tut",
-     "Ay içinde stake değişmedi", "Ferhan"),
-    ("2.2", "Faz 2", "Günlük kupon, efektif oran 1,60–2,00",
-     "Ay sonunda kupon sayısı plan ±%10", "YAZILIM"),
-    ("2.3", "Faz 2", "Kuponu deftere işle, kill-switch'i kontrol et",
-     "Defterde boş gün yok", "Ferhan"),
-    ("2.4", "Faz 2", "Hedef kârı cebe çek, bankroll'u bırak",
-     "İki sayfada ilgili ay dolu", "Ferhan"),
-    ("2.5", "Faz 2", "Faz 3'e geçiş kontrolü (180 kuponda p ≥ eşik)",
-     "Evet → Faz 3; Hayır → hedef sabit", "YAZILIM"),
-    ("3.1", "Faz 3", "Kupon/gün 3'e çıkar (90/ay)",
-     "90 kupon, p %85 altına inmedi", "YAZILIM"),
-    ("3.2", "Faz 3", "Kupon/gün 4'e çıkar (120/ay)",
-     "120 kupon, p %85 altına inmedi", "YAZILIM"),
-    ("3.3", "Faz 3", "Stake'i kupon üst limitiyle karşılaştır",
-     "Stake ≤ limit", "Ferhan"),
-    ("3.4", "Faz 3", "Hedef altı kalan ayda hedefi %75'e çek",
-     "Karar deftere not edildi", "Ferhan"),
-    ("3.5", "Faz 3", "Vergi: ilk yarı kesintilerini topla",
-     "Gerçekleşen efektif oran girildi", "Ferhan"),
-    ("4.1", "Faz 4", "Büyümeyi durdur, hedefi Eylül seviyesinde tut",
-     "Plan satırları doğrulandı", "Ferhan"),
-    ("4.2", "Faz 4", "Aylık kârı tamamen çek",
-     "Masada yalnız gerekli bankroll", "Ferhan"),
-    ("4.3", "Faz 4", "Yıl kapanışı özeti",
-     "Tek sayfalık yıl özeti yazıldı", "YAZILIM"),
-    ("K.1", "Kill-switch", "Son 20'de p < %75 → stake yarıya",
-     "Bayrak göründüğü gün uygulanmış", "Ferhan"),
-    ("K.2", "Kill-switch", "Son 40'ta p < %70 → DUR, yeniden kalibre et",
-     "Oyun durdu, kalibrasyon notu yazıldı", "Ferhan"),
-    ("K.3", "Kill-switch", "Plan dışı stake yok — telafi kuponu yok",
-     "Defterde stake planla birebir", "Ferhan"),
+    ("1.1", "Faz 1", "Az riskli üretimi canlıda koştur (risk tavanı 1,50)",
+     "Günlük üretimin %80+'ı az riskli sınıfta", "YAZILIM"),
+    ("1.2", "Faz 1", "İleri ölçüm sayacını izle",
+     f"{ILERI_TARIH} sonrası 150+ sonuçlanmış kupon", "YAZILIM"),
+    ("1.3", "Faz 1", "Mevcut merdiveni kontrol olarak yan yana koştur",
+     "İki ürünün karnesi ayrı ayrı okunabiliyor", "YAZILIM"),
+    ("1.4", "Faz 1", "Kuponları işaretle (oynadım/atladım)",
+     "İşaretsiz oran %20'nin altında", "Ferhan"),
+    ("2.1", "Faz 2", "İleri yield'i %95 aralığıyla hesapla",
+     "Alt sınır artı mı, değil mi — net cevap", "YAZILIM"),
+    ("2.2", "Faz 2", "Artı değilse iyileştirme kulvarını seç",
+     "veri · model · uygulama içinden biri seçildi", "Ferhan"),
+    ("2.3", "Faz 2", "★ işaret kuralını ölç",
+     "★ olanlar işaretsizlerden anlamlı iyi mi?", "YAZILIM"),
+    ("3.1", "Faz 3", "En küçük birimle gerçek para provası",
+     "20+ kupon gerçek parayla oynandı", "Ferhan"),
+    ("3.2", "Faz 3", "Gerçek ile kağıt arasındaki farkı ölç",
+     "Fiyat kayması ve kaçırılan kupon sayıldı", "YAZILIM"),
+    ("3.3", "Faz 3", "Stake'i ÖLÇÜLEN yield'den türet",
+     "Stake formülü elle girilen hedefe değil ölçüme bağlı", "YAZILIM"),
+    ("4.1", "Faz 4", "Büyümeyi ölçülen kenarla sınırla",
+     "Stake artışı kenar artışını geçmedi", "Ferhan"),
+    ("4.2", "Faz 4", "Kill-switch eşiklerini yeniden türet",
+     "Eşikler güncel p'ye göre 2SE altında", "YAZILIM"),
+    ("5.1", "Faz 5", "Yıl özeti: kenar var mı, nerede?",
+     "Tek sayfalık özet yazıldı", "YAZILIM"),
 ]
 
 KURALLAR = [
-    ("Para", "Masada sadece plandaki bankroll durur. Üstü cebe."),
-    ("Para", "Stake ay başında bir kez belirlenir, ay içi değişmez."),
-    ("Para", "Ocak dışında all-in yok. Merdiven yalnız Faz 1'de."),
+    ("Üretim", f"Kupon oranı {RISK_TAVANI:.2f} ALTINDA kalır — "
+     "hedef tutturma yok, risk tavanı var."),
+    ("Üretim", "Ayak sayısı sonuçtur, amaç değil: her ayak kendi "
+     "(p×oran) çarpanını getirir, hepsi 1'in altındayken ayak eklemek "
+     "beklenen değeri düşürür."),
+    ("Üretim", "Ayaklar farklı takımlardan karma olur — çarpım kuralı "
+     "bağımsızlık varsayar."),
+    ("Para", "Kanıt gelene kadar para hedefi YOK. Eksi yield'de hedef "
+     "yazmak tutturulamayacak sayıyı plana koymaktır."),
+    ("Para", "Stake ölçülen yield'den TÜRER, elle girilmez."),
     ("Para", "Telafi kuponu, duygusal kupon, plan dışı maç yok."),
-    ("Para", "Hedef aylık değil 3 aylık okunur."),
+    ("Ölçüm", f"İleri ölçüm {ILERI_TARIH} tarihinde başladı; öncesi iç "
+     "örneklemdir ve kanıt sayılmaz."),
+    ("Ölçüm", "Ölçüm birimi KUPON. Ajanlar ve tek tek maçlar altyapıdır."),
     ("Kill-switch", f"K-S1: son {KS1_PENCERE} kuponda p < "
      f"%{KS1_ESIK*100:.0f} → stake yarıya."),
     ("Kill-switch", f"K-S2: son {KS2_PENCERE} kuponda p < "
      f"%{KS2_ESIK*100:.0f} → DUR, yeniden kalibre et."),
-    ("Dış limit", "Kupon başına maksimum bahis: Faz 0'da doldurulacak."),
-    ("Dış limit", "Kupon başına maksimum kazanç: Faz 0'da doldurulacak."),
-    ("Dış limit", "Stake limitlerin %80'ine ulaştığı ay → Faz 4."),
 ]
 
 
 def aylik_hesap(yield_: float, guvenlik: float = GUVENLIK_PAYI) -> list[dict]:
     """Aylık tabloyu VERİLEN yield ile hesapla.
 
-    Plan yield'i ile çağrılırsa planın kendi tablosu çıkar; ÖLÇÜLEN
-    yield ile çağrılırsa "bu sistemle gerçekte ne olurdu" çıkar.
-    İkisini yan yana göstermek panelin asıl işi.
+    ⚠️ Para hedefi SIFIRSA stake de hesaplanmaz — bu bir eksiklik değil,
+    planın kendisi: kanıt gelene kadar para hedefi konmuyor.
+    Yield artıya geçtiğinde hedefler buradan TÜRETİLİR.
     """
     out = []
-    for ay, faz, hedef, kupon in AYLIK:
-        if yield_ > 0 and kupon > 0:
+    for satir in AYLIK:
+        ay, faz, hedef, kupon = satir[0], satir[1], satir[2], satir[3]
+        amac = satir[4] if len(satir) > 4 else ""
+        if yield_ > 0 and kupon > 0 and hedef > 0:
             stake = hedef / (kupon * yield_) * guvenlik
             gecerli = True
         else:
             stake, gecerli = 0.0, False
         out.append({
             "ay": ay, "faz": faz, "hedef": hedef, "kupon": kupon,
-            "stake": stake, "bankroll": stake * BANKROLL_KATSAYI,
-            "gecerli": gecerli,
+            "amac": amac, "stake": stake,
+            "bankroll": stake * BANKROLL_KATSAYI, "gecerli": gecerli,
             "beklenen_kar": kupon * stake * yield_ if gecerli else 0.0,
         })
     return out
@@ -156,24 +194,51 @@ def aylik_hesap(yield_: float, guvenlik: float = GUVENLIK_PAYI) -> list[dict]:
 
 def kendi_testi() -> list[str]:
     hata = []
-    if abs(PLAN_YIELD - 0.62) > 1e-9:
-        hata.append(f"plan yield 0,62 olmalı: {PLAN_YIELD}")
     if len(AYLIK) != 12:
         hata.append(f"12 ay olmalı, {len(AYLIK)}")
-    if len(GOREVLER) != 25:
-        hata.append(f"25 görev olmalı, {len(GOREVLER)}")
+    if not GOREVLER:
+        hata.append("görev listesi boş")
+    # ⚠️ PLAN ÖLÇÜMLE TUTARLI OLMALI. İlk planın hatası, ölçümle
+    # bağlantısı olmayan bir p varsaymasıydı.
+    if abs(PLAN_YIELD - (PLAN_P * PLAN_ORAN - 1.0)) > 1e-12:
+        hata.append("yield p×o−1 değil")
+    if not (YIELD_ALT < PLAN_YIELD < YIELD_UST):
+        hata.append("yield aralığı tutarsız")
+    if PLAN_YIELD > 0.05:
+        hata.append("plan yield'i ölçümün çok üstünde — iddia geri geldi")
+    # Kill-switch eşikleri ölçülen p'nin ALTINDA ve birbirine göre
+    # doğru sırada olmalı (daha büyük pencere daha dar eşik).
+    if not (KS1_ESIK < PLAN_P and KS2_ESIK < PLAN_P):
+        hata.append("kill-switch eşiği ölçülen p'nin üstünde")
+    if not (KS1_ESIK < KS2_ESIK):
+        hata.append("küçük pencerenin eşiği daha gevşek olmalı")
+    # ⚠️ Eski eşikler geri gelmesin: %75/%70 ölçülen sınıfta şansa bağlı
+    # %41 ve %14 olasılıkla yanıyordu.
+    if KS1_ESIK >= 0.75 or KS2_ESIK >= 0.70:
+        hata.append("kill-switch eşikleri eski (gürültü üreten) değerlere "
+                    "dönmüş")
+    # Kanıt gelmeden para hedefi olmamalı
+    if any(x[2] != 0 for x in AYLIK):
+        hata.append("kanıt gelmeden para hedefi konmuş")
     t = aylik_hesap(PLAN_YIELD)
-    # Ocak: 10.000 ÷ (9 × 0,62) × 1,15 ≈ 2.061
-    bek = 10000 / (9 * 0.62) * 1.15
-    if abs(t[0]["stake"] - bek) > 1e-6:
-        hata.append(f"Ocak stake {t[0]['stake']:.2f} ≠ {bek:.2f}")
-    if abs(t[0]["bankroll"] - bek * 10) > 1e-6:
-        hata.append("bankroll katsayısı uygulanmadı")
-    # ⚠️ EKSİ yield'de tablo SAYI ÜRETMEMELİ
-    e = aylik_hesap(-0.126)
-    if any(x["gecerli"] or x["stake"] != 0 for x in e):
-        hata.append("eksi yield'de stake üretildi — plan bu sistemle "
-                    "matematiksel olarak tutturulamaz, sayı uydurulmamalı")
+    if any(x["gecerli"] for x in t):
+        hata.append("eksi/sıfır yield'de stake üretildi")
+    # Yield artıya geçerse VE hedef konursa stake hesaplanabilmeli
+    import copy
+    _y = copy.deepcopy(AYLIK)
+    try:
+        AYLIK[0] = ("Test", "Faz", 10000, 100, "")
+        t2 = aylik_hesap(0.05)
+        if not t2[0]["gecerli"]:
+            hata.append("artı yield + hedefte stake hesaplanmadı")
+        bek = 10000 / (100 * 0.05) * GUVENLIK_PAYI
+        if abs(t2[0]["stake"] - bek) > 1e-6:
+            hata.append("stake formülü yanlış")
+    finally:
+        AYLIK[:] = _y
+    if ILK_PLAN_YIELD <= PLAN_YIELD:
+        hata.append("arşivlenen ilk plan yield'i yeni plandan düşük — "
+                    "arşiv yanlış")
     return hata
 
 
@@ -184,3 +249,8 @@ if __name__ == "__main__":
     print("kendi testi:", "TEMİZ" if not h else f"{len(h)} sorun")
     for x in h:
         print("  ", x)
+    print(f"\nplan: p=%{PLAN_P*100:.1f} · oran {PLAN_ORAN:.2f} · "
+          f"yield {PLAN_YIELD*100:+.2f}% "
+          f"({YIELD_ALT*100:+.1f}%…{YIELD_UST*100:+.1f}%)")
+    print(f"kill-switch: son {KS1_PENCERE} → %{KS1_ESIK*100:.0f} · "
+          f"son {KS2_PENCERE} → %{KS2_ESIK*100:.0f}")

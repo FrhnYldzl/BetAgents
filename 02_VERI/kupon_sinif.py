@@ -60,6 +60,21 @@ SINIF_ETIKET = {SINIF_AZ: "AZ RİSKLİ", SINIF_ORTA: "ORTA RİSKLİ",
 ONCELIK_SANS = 0.55
 
 
+# ⚠️ İLERİ ÖLÇÜM SINIRI — dürüstlük şartı.
+# Sınıf sınırları (1,50 · 2,20) BU VERİYE BAKILARAK seçildi. Dolayısıyla
+# 28.11.2026 öncesi ölçüm İÇ ÖRNEKLEMDİR: kuralı bulduğun veriyle kuralı
+# sınamak, kuralı her zaman iyi gösterir.
+# Bu tarihten SONRA üretilen kuponlar ayrı sayılır; gerçek sınav odur.
+# Tarih ileri alınırsa (yeni bir kural bulunduğunda) sebebi yazılmalı.
+ILERI_TARIH = "2026-11-28"
+
+
+def donem(uretim_ts: str) -> str:
+    """Kupon iç örneklemde mi, ileri ölçümde mi?"""
+    t = str(uretim_ts or "")
+    return "ileri" if t >= ILERI_TARIH else "ic"
+
+
 def risk_sinifi(oran: float) -> str:
     o = float(oran or 0)
     if o < AZ_UST:
@@ -112,22 +127,33 @@ def _olc(L: list[dict]) -> dict:
 def defter_karnesi(conn) -> dict:
     """Kupon defterini AJAN GİBİ ölç: şekil · risk sınıfı · ikisi birden."""
     r = conn.execute(
-        "SELECT ayak, oran, sans, durum FROM ferhan_kupon "
+        "SELECT ayak, oran, sans, durum, tip, uretim_ts FROM ferhan_kupon "
         "WHERE durum IN ('kazandi','kaybetti') AND oran > 1").fetchall()
     K = [{"ayak": int(x[0] or 0), "oran": float(x[1] or 0),
-          "sans": float(x[2] or 0), "kaz": x[3] == "kazandi"} for x in r]
+          "sans": float(x[2] or 0), "kaz": x[3] == "kazandi",
+          "tip": str(x[4] or ""), "donem": donem(x[5])} for x in r]
     sekil: dict = {}
     risk: dict = {}
     capraz: dict = {}
+    tip: dict = {}
+    ileri: dict = {}
     for x in K:
         sekil.setdefault(x["ayak"], []).append(x)
         s = risk_sinifi(x["oran"])
         risk.setdefault(s, []).append(x)
         capraz.setdefault((x["ayak"], s), []).append(x)
+        tip.setdefault(x["tip"], []).append(x)
+        if x["donem"] == "ileri":
+            ileri.setdefault(s, []).append(x)
     return {
         "toplam": _olc(K),
         "sekil": {k: _olc(v) for k, v in sorted(sekil.items())},
         "risk": {k: _olc(v) for k, v in risk.items()},
+        "tip": {k: _olc(v) for k, v in tip.items()},
+        # İleri ölçüm: kural bulunduktan SONRA üretilenler.
+        "ileri": {k: _olc(v) for k, v in ileri.items()},
+        "ileri_n": sum(1 for x in K if x["donem"] == "ileri"),
+        "ileri_tarih": ILERI_TARIH,
         "capraz": {f"{a} ayak · {s}": _olc(v)
                    for (a, s), v in sorted(capraz.items()) if len(v) >= 15},
     }
@@ -182,6 +208,18 @@ def kendi_testi() -> list[str]:
         hata.append(f"ROI yanlış: {o['roi']}")
     if _olc([])["n"] != 0:
         hata.append("boş girdide n sıfır değil")
+    # 6) ⚠️ İLERİ ÖLÇÜM sınırı: kural bulunmadan ÖNCEKİ kuponlar iç
+    #    örneklem sayılmalı. Karışırsa, kuralı bulduğun veriyle kuralı
+    #    sınamış olursun ve sonuç her zaman iyi çıkar.
+    if donem("2026-11-27T23:59:59") != "ic":
+        hata.append("sınır öncesi kupon iç örneklem sayılmadı")
+    if donem("2026-11-28T00:00:00") != "ileri":
+        hata.append("sınır günü ileri ölçüm sayılmadı")
+    if donem("2026-12-05T10:00:00") != "ileri":
+        hata.append("sınır sonrası kupon ileri ölçüm sayılmadı")
+    if donem(None) != "ic":
+        hata.append("tarihi bilinmeyen kupon ileri ölçüme sayıldı — "
+                    "bilinmeyen, lehte sayılmamalı")
     return hata
 
 

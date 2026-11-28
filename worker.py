@@ -276,8 +276,18 @@ def job_kupon_orkestra():
                 # değil fiyata düşer ve kupon şansı yine şişer
                 # (ölçüldü 28.11.2026: söylenen %48,2 → gerçek %35,3).
                 import kalibrasyon as KB
+                _bant = KB.bant_tablosu(c)
                 kmk = KM.hedef_merdiveni(oynanabilir, kr, her_hedef=3,
-                                         bant_tablosu=KB.bant_tablosu(c))
+                                         bant_tablosu=_bant)
+                # ⚠️ SAĞLAM ÜRÜN: HEDEF YOK, RİSK TAVANI VAR.
+                # Kullanıcı (28.11.2026): "1,80'e ulaşmak zorunda
+                # değiliz! İsabeti artırıp daha az riskli hale
+                # getirmeye çalışıyoruz."
+                # Ölçüm: az riskli (<1,50) ROI −%1,6 · orta bant −%38,4.
+                # Mevcut merdiven yan yana koşmaya devam eder (kontrol);
+                # hangisinin iyi olduğu ölçümle kapanacak.
+                kmk_saglam = KM.az_riskli_kuponlar(
+                    oynanabilir, kr, bant_tablosu=_bant, en_cok=6)
                 seri = DN.seri_haritasi(c)
                 onayli, red = [], 0
                 for x in kmk:
@@ -294,6 +304,18 @@ def job_kupon_orkestra():
                     b["_denetci"] = d
                     onayli.append(b)
                 n3 = ferhan_kupon.kaydet(onayli, "master", c)
+                # Sağlam merdiven de aynı denetçi kapısından geçer.
+                onayli_s = []
+                for x in kmk_saglam:
+                    d = DN.denetle(x, havuz=oynanabilir, karneler=kr,
+                                   seriler=seri)
+                    if d["onay"]:
+                        b = KM.defter_bicimi(x, d["bulgular"])
+                        b["_denetci"] = d
+                        onayli_s.append(b)
+                    else:
+                        red += 1
+                n3 += ferhan_kupon.kaydet(onayli_s, "saglam", c)
                 print(f"[{_ts()}] MASTER: {len(kmk)} kupon üretildi · "
                       f"{red} denetçi reddi · {n3} deftere yazıldı",
                       flush=True)

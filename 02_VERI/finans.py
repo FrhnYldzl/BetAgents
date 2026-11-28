@@ -39,8 +39,25 @@ if str(THIS_DIR) not in sys.path:
 # ── Plandan gelen sabitler (Excel · Parametreler sayfası) ────────────
 GUVENLIK_PAYI = 1.15        # stake çarpanı
 BANKROLL_KATSAYI = 10       # masada tutulacak = stake × bu
-KS1_PENCERE, KS1_ESIK = 20, 0.75   # p < %75 → stake yarıya
-KS2_PENCERE, KS2_ESIK = 40, 0.70   # p < %70 → DUR
+# ⚠️ EŞİKLER ÖLÇÜLEN p'DEN TÜRETİLİR (28.11.2026'da değişti).
+# Eski değerler (%75 / %70) p=0,90 varsayımına göre konmuştu. Ölçülen
+# az riskli sınıfta p=%77,1; o eşikler ŞANS ESERİ %41 ve %14 olasılıkla
+# yanıyordu — alarm değil gürültüydüler. Sürekli yanan alarm,
+# bakılmayan alarmdır.
+# Eşik = p − 2·SE(p, pencere): gerçek bozulmayı gösterir, dalgalanmayı
+# değil.
+# ⚠️ TEK KAYNAK: proje_veri (13_PROJE) planın sahibidir; burada aynı
+# sayılar TÜRETİLİYOR, kopyalanmıyor. hatasizlik ikisinin eşitliğini
+# denetler — ayrışırlarsa kural metni ile çalışan kod farklı şey söyler.
+import math as _m
+
+OLCULEN_P = 0.771          # az riskli sınıf, n=380 (28.11.2026)
+KS1_PENCERE = 20
+KS2_PENCERE = 40
+KS1_ESIK = round(OLCULEN_P - 2 * _m.sqrt(OLCULEN_P * (1 - OLCULEN_P)
+                                         / KS1_PENCERE), 2)
+KS2_ESIK = round(OLCULEN_P - 2 * _m.sqrt(OLCULEN_P * (1 - OLCULEN_P)
+                                         / KS2_PENCERE), 2)
 VERGI_ORANI = 0.20
 
 DUR, YAVASLA, DEVAM = "DUR", "YAVAŞLA", "DEVAM"
@@ -172,19 +189,45 @@ def kendi_testi() -> list[str]:
     kayip40 = [{"kazandi": False}] * 40
     if kill_switch(kayip40)["durum"] != DUR:
         hata.append("40 kayıpta DUR demedi")
-    # SINIR: 28/40 = tam %70. Eşik "< %70" olduğu için K-S2
-    # TETİKLENMEMELİ. (İlk yazımda bu vaka DUR bekliyordu ve test kaldı —
-    # beklenti yanlıştı, eşik sınırı dışlayıcı.)
-    tam70 = [{"kazandi": True}] * 28 + [{"kazandi": False}] * 12
-    r70 = kill_switch(tam70)
-    if r70["durum"] == DUR:
-        hata.append("p tam %70 iken DUR dedi — eşik dışlayıcı olmalı")
-    if r70["durum"] != YAVASLA:
-        hata.append(f"son 20'de %40 iken K-S1 beklenirdi, {r70['durum']}")
-    # Eşiğin ALTI: 27/40 = %67,5 → DUR
-    alt70 = [{"kazandi": True}] * 27 + [{"kazandi": False}] * 13
-    if kill_switch(alt70)["durum"] != DUR:
-        hata.append("p %67,5 iken DUR demedi")
+    # ⚠️ EŞİKLER ÖLÇÜLEN p'DEN TÜRETİLİYOR (28.11.2026). Testler sabit
+    # sayıya değil TÜRETİLEN eşiğe bağlı: eşik yeniden türetilince test
+    # kendiliğinden doğru kalır, bayatlamaz.
+    # SINIR: tam eşik TETİKLEMEZ ("<" dışlayıcı).
+    def _kur(n, p):
+        """n kuponluk, isabeti p olan DÜZGÜN DAĞILMIŞ dizi.
+
+        ⚠️ Kazançları başa kayıpları sona dizmek yanlış test üretiyor:
+        kill_switch SON pencereye bakar, o pencere baştaki orandan çok
+        farklı olur. (İlk yazımda bu oldu ve test haklı olarak alarm
+        verdi.) Kayıplar aralara serpiliyor.
+        """
+        k = int(round(n * p))
+        dizi, borc = [], 0.0
+        for i in range(n):
+            borc += k / n
+            if borc >= 1.0 - 1e-9:
+                dizi.append({"kazandi": True})
+                borc -= 1.0
+            else:
+                dizi.append({"kazandi": False})
+        return dizi
+    tam = _kur(KS2_PENCERE, KS2_ESIK)
+    if kill_switch(tam)["durum"] == DUR:
+        hata.append(f"p tam %{KS2_ESIK*100:.0f} iken DUR dedi — "
+                    "eşik dışlayıcı olmalı")
+    # Eşiğin ALTI → DUR
+    alt = _kur(KS2_PENCERE, KS2_ESIK - 0.06)
+    if kill_switch(alt)["durum"] != DUR:
+        hata.append(f"p %{(KS2_ESIK-0.06)*100:.0f} iken DUR demedi")
+    # ⚠️ ÖLÇÜLEN p'DE ALARM YANMAMALI. Eski eşikler (%75/%70) ölçülen
+    # sınıfta (p=%77,1) şans eseri %41 ve %14 olasılıkla yanıyordu;
+    # sürekli yanan alarm bakılmayan alarmdır.
+    normal = _kur(KS2_PENCERE, OLCULEN_P)
+    if kill_switch(normal)["durum"] != DEVAM:
+        hata.append(f"ölçülen p (%{OLCULEN_P*100:.1f}) alarm üretti — "
+                    "eşikler gürültüye ayarlı")
+    if KS1_ESIK >= 0.75 or KS2_ESIK >= 0.70:
+        hata.append("eşikler eski (gürültü üreten) değerlere dönmüş")
     iyi = [{"kazandi": True}] * 40
     if kill_switch(iyi)["durum"] != DEVAM:
         hata.append("hepsi kazançken DEVAM demedi")

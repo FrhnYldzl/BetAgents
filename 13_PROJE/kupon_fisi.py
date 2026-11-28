@@ -177,7 +177,7 @@ def _kacir(s) -> str:
 
 
 TIP_ADI = {"master": "KOMBİNE", "normal": "KOMBİNE", "canli": "CANLI",
-           "hedef": "KOMBİNE"}
+           "hedef": "KOMBİNE", "saglam": "SAĞLAM"}
 DURUM_ADI = {"acik": ("Açık", "ac"), "kazandi": ("Kazandı", "kz"),
              "kaybetti": ("Kaybetti", "kb"), "iptal": ("İptal", "ip")}
 AYAK_IM = {"won": ("✓", "kz"), "lost": ("✗", "kb"), "void": ("—", "ip")}

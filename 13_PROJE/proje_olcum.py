@@ -218,6 +218,16 @@ def olcum(sayfa_basligi):
         for a, v in sorted(dk["sekil"].items()):
             gov += _sat(f"{a} ayak", v)
         gov += "</tbody></table>"
+        # Üretici bazında: hangi ürün ne veriyor
+        gov2 = bas.replace("<th>grup</th>", "<th>üretici</th>")
+        _TIPAD = {"master": "master (1,60–2,00 merdiveni)",
+                  "saglam": "sağlam (1,25–1,45 merdiveni)",
+                  "normal": "normal (emekli · şekil odaklı)",
+                  "canli": "canlı"}
+        for t_, v in sorted(dk.get("tip", {}).items(),
+                            key=lambda x: -x[1]["roi"]):
+            gov2 += _sat(_TIPAD.get(t_, t_), v)
+        gov2 += "</tbody></table>"
         st.markdown(
             "<div class='v2card'><div class='v2head'><h2>Kupon defteri "
             "karnesi</h2><div class='hint'>ölçüm birimi KUPON</div></div>"
@@ -231,6 +241,38 @@ def olcum(sayfa_basligi):
             "<br>⚠️ Hiçbir sınıf artıda değil; <b>az riskli</b> yalnızca "
             "en az kaybettiren sınıf. Fişteki ★ işareti bunu söyler, "
             "'kazandırır' demez.</div></div></div>", unsafe_allow_html=True)
+        st.markdown(
+            "<div class='v2card'><div class='v2head'><h2>Üretici bazında"
+            "</h2><div class='hint'>hangi ürün ne veriyor</div></div>"
+            "<div class='v2body'>" + gov2 + "</div></div>",
+            unsafe_allow_html=True)
+        # ⚠️ İLERİ ÖLÇÜM — dürüstlük sayacı
+        _in = dk.get("ileri_n", 0)
+        _il = dk.get("ileri", {})
+        if _in:
+            g3 = bas
+            for s_, v in sorted(_il.items(), key=lambda x: -x[1]["roi"]):
+                g3 += _sat(KS.SINIF_ETIKET.get(s_, s_), v, True)
+            g3 += "</tbody></table>"
+            ek = g3
+        else:
+            ek = ("<div class='v2bos'>Henüz ileri ölçüme giren sonuçlanmış "
+                  "kupon yok. İlk sonuçlar geldikçe burası dolacak.</div>")
+        st.markdown(
+            "<div class='v2card'><div class='v2head'><h2>İleri ölçüm</h2>"
+            "<div class='hint'>" + str(dk.get("ileri_tarih", "")) +
+            " sonrası · " + str(_in) + " kupon</div></div>"
+            "<div class='v2body'>" + ek +
+            "<div class='dq' style='margin-top:var(--s3);'>"
+            "<b>Yukarıdaki tablolar iç örneklemdir.</b> Risk sınıfının "
+            "sınırları (1,50 · 2,20) bu veriye bakılarak seçildi; kuralı "
+            "bulduğun veriyle kuralı sınamak, kuralı her zaman iyi "
+            "gösterir.<br>Gerçek sınav <b>" +
+            str(dk.get("ileri_tarih", "")) + "</b> sonrası üretilen "
+            "kuponlardır. Az riskli sınıf orada da başabaşa yakın "
+            "çıkarsa bulgu ayakta demektir; çıkmazsa kural veriye "
+            "uydurulmuş demektir.</div></div></div>",
+            unsafe_allow_html=True)
 
     # ── 1 · HEDEF BANDI (asıl eksen)
     bantta = sum(x["n"] for x in bant if x["hedef"])

@@ -70,6 +70,11 @@ AJAN_TAVAN = 2
 # n=38'lik iddiasının dört kez çarpılmasıydı; ajan yanılıyorsa kupon
 # dört kat yanılır.
 KUPON_ICI_AJAN_TAVAN = 2
+# ⚠️ TAKIM KARMASI — çarpım kuralı ayakların BAĞIMSIZ olmasını varsayar.
+# Aynı takımın ajanları aynı motoru/sinyali paylaşıyor; seçimleri
+# korelasyonlu olabilir ve o zaman çarpım fazla iyimser olur (kupon
+# söylediğinden az tutar). Ayrı takımlardan ayak almak varsayımı korur.
+KUPON_ICI_TAKIM_TAVAN = 2
 # ⚠️ TEKLİ KUPON YOK. Kullanıcı kararı: "tekli maçlar var, eksiklik var".
 # Tek ayak zaten bir bahistir; hedefe yönelik montaj değildir.
 # (Defterde tek ayakla 1,79'a çıkan 12 kupon +%20,8 getirmişti — ama
@@ -85,6 +90,18 @@ MAKS_AYAK = 6
 # olabilir". Her hedef için ayrı alternatifler üretilir.
 HEDEF_MERDIVENI = (1.60, 1.80, 2.00)
 
+# ⚠️ AZ RİSKLİ MERDİVEN (28.11.2026) — ölçüm bunu söyledi.
+# Sunulan kuponlar KUPON düzeyinde ölçüldüğünde (n=990):
+#     az riskli <1,50   n=380 · ROI −%1,6  (başabaştan ayırt edilemiyor)
+#     orta 1,50-2,20    n=555 · ROI −%38,4
+#     yüksek >2,20      n= 55 · ROI −%14,6
+# Yukarıdaki HEDEF_MERDIVENI'nin üç basamağı da ORTA banda düşüyor:
+# master'ın 545 kuponunun SIFIRI az riskli, 541'i orta bantta.
+# Yani ürün, çalışan tek sınıfın dışında üretim yapıyordu.
+# Bu merdiven onu az riskli banda taşır. Eskisi EMEKLİ EDİLMEDİ —
+# ikisi yan yana koşup ölçülecek (portföy mantığı · açık sistem).
+HEDEF_MERDIVENI_SAGLAM = (1.25, 1.35, 1.45)
+
 # Kombinasyon havuzu — en olası (en ucuz) N ayak.
 # 14 → 18: ölçüldü, 14'te hedef 2,00'ye oturan 630 kombinasyon vardı ama
 # AJAN_TAVAN ve KUPON_ICI_AJAN_TAVAN hızla tükeniyor ve merdivenin üst
@@ -92,6 +109,21 @@ HEDEF_MERDIVENI = (1.60, 1.80, 2.00)
 # 0,05 sn → 0,22 sn. Tavanlara DOKUNULMADI: onlar yoğunlaşma koruması,
 # darlığın sebebi havuzdu.
 HAVUZ_BOYU = 18
+
+
+def _takim(pid: str) -> str:
+    """Ajanın takımı. Bilinmiyorsa ajanın KENDİSİ takım sayılır —
+    bilinmeyeni 'hepsi aynı takım' saymak kuponu gereksiz kısıtlar,
+    'hepsi ayrı' saymak ise karma şartını sessizce devre dışı bırakırdı.
+    """
+    try:
+        import agents as _A
+        p = _A.PROFILES.get(str(pid))
+        if p:
+            return str(p.get("takim") or "mavi")
+    except Exception:
+        pass
+    return str(pid)
 
 
 def _kontrol_mu(pid: str) -> bool:
@@ -226,8 +258,15 @@ def uret(adaylar: list[dict], karneler: dict, hedef: float = None,
                        "_p": ayak_olasiliklari(a, k, bant_tablosu)})
     if not zengin:
         return []
-    # En olası ayaklar önce — kombinasyon patlamasını sınırla
-    zengin.sort(key=lambda x: -x["_p"]["ajan"])
+    # ⚠️ EV'YE GÖRE SIRALA, olasılığa göre DEĞİL.
+    # Kupon EV'si çarpanlara ayrılıyor: EV+1 = Π(pᵢ·oᵢ). Dolayısıyla
+    # bir ayağın değeri olasılığı değil, p·o çarpanıdır.
+    # Ölçülen çarpanlar: 1,10→0,940 · 1,20→0,870 · 1,30→0,861 ·
+    # 1,40→0,928 · 1,80→0,978 · 2,00→0,704.
+    # Olasılığa göre sıralamak tam da EN KÖTÜ çarpanları (1,20 ve 1,30)
+    # öne getiriyordu: ucuz oldukları için olasılıkları yüksek, ama
+    # fiyatları o olasılığı ödemiyor.
+    zengin.sort(key=lambda x: -(x["_p"]["ajan"] * x["oran"]))
     havuz = zengin[:_havuz]
 
     bulunan = []
@@ -241,6 +280,11 @@ def uret(adaylar: list[dict], karneler: dict, hedef: float = None,
             from collections import Counter as _C
             if max(_C(x.get("ajan") for x in c).values()) > _ici_tavan:
                 continue              # tek ajanın iddiası katlanmasın
+            # Takım karması: aynı takımdan en çok KUPON_ICI_TAKIM_TAVAN
+            # ayak. Bağımsızlık varsayımını korur.
+            _tk = [_takim(x.get("ajan")) for x in c]
+            if max(_C(_tk).values()) > KUPON_ICI_TAKIM_TAVAN:
+                continue
             o = 1.0
             for x in c:
                 o *= float(x["oran"])
@@ -258,7 +302,9 @@ def uret(adaylar: list[dict], karneler: dict, hedef: float = None,
         import random as _r
         _r.shuffle(bulunan)
     else:
-        bulunan.sort(key=lambda x: -x["sans_ajan"])
+        # ⚠️ Kuponlar da EV'ye göre sıralanır. Şansa göre sıralamak, aynı
+        # hedefte daha çok ayaklı (daha düşük EV'li) kuponu öne koyar.
+        bulunan.sort(key=lambda x: -x["ev_ajan"])
     # Tek ajana yığılmayı engelle
     from collections import defaultdict
     sayac: dict = defaultdict(int)
@@ -266,6 +312,92 @@ def uret(adaylar: list[dict], karneler: dict, hedef: float = None,
     for x in bulunan:
         pidler = [a.get("ajan") for a in x["ayaklar"]]
         if any(sayac[p] >= _ajan_tavan for p in pidler):
+            continue
+        for p in pidler:
+            sayac[p] += 1
+        out.append(x)
+        if len(out) >= en_cok:
+            break
+    return out
+
+
+def az_riskli_kuponlar(adaylar: list[dict], karneler: dict,
+                       bant_tablosu: dict = None, en_cok: int = 6,
+                       alt: float = None, ust: float = None,
+                       maks_ayak: int = None) -> list[dict]:
+    """HEDEF YOK — RİSK TAVANI var.
+
+    ⚠️ Kullanıcı (28.11.2026): "1,80'e ulaşmak zorunda değiliz! İsabeti
+    artırıp daha az riskli hale getirmeye çalışıyoruz."
+
+    Hedef orana oturtmaya çalışmak iki şeyi birden bozuyordu:
+      · hedefi tutturmak için ayak ekleniyor, her ayak kendi (p·o)
+        çarpanını getiriyor ve hepsi 1'in altında olduğu için EV düşüyor;
+      · ORAN_TAVAN_KAT (1,20) yüzünden "az riskli" merdiven bile kendi
+        bandının dışına taşıyordu (hedef 1,45 → tavan 1,74; üretilen
+        kuponlar 1,61-1,69 çıkıyordu, yani ORTA riskli).
+
+    Burada hedef yok: kupon oranı [alt, ust) aralığında kalmak ZORUNDA,
+    aralığın içinde EV'si en yüksek kuponlar seçilir. Ayak sayısı
+    sonuçtur, amaç değil.
+    """
+    import itertools
+    from collections import Counter as _C
+    from collections import defaultdict
+
+    try:
+        import kupon_sinif as _KS
+        _ust = float(ust or _KS.AZ_UST)
+    except Exception:
+        _ust = float(ust or 1.50)
+    # Alt sınır: çok düşük oran ödeme üretmez; 1,10 altı kupon kurmak
+    # parayı bağlayıp karşılığında neredeyse hiçbir şey ödemez.
+    _alt = float(alt or 1.15)
+    _mak = int(maks_ayak or MAKS_AYAK)
+
+    zengin = []
+    for a in adaylar:
+        pid = a.get("ajan")
+        if _kontrol_mu(pid):
+            continue
+        o = float(a.get("oran") or 0)
+        if o <= 1.01:
+            continue
+        k = karneler.get(pid) or {}
+        zengin.append({**a, "oran": o,
+                       "_p": ayak_olasiliklari(a, k, bant_tablosu)})
+    if not zengin:
+        return []
+    # EV çarpanına göre sırala (bkz. uret): ayağın değeri olasılığı
+    # değil, p·o çarpanıdır.
+    zengin.sort(key=lambda x: -(x["_p"]["ajan"] * x["oran"]))
+    havuz = zengin[:HAVUZ_BOYU]
+
+    bulunan = []
+    for k in range(ASGARI_AYAK, _mak + 1):
+        for c in itertools.combinations(havuz, k):
+            if len({x.get("mac_id") for x in c}) != k:
+                continue
+            if max(_C(x.get("ajan") for x in c).values()) > KUPON_ICI_AJAN_TAVAN:
+                continue
+            if max(_C(_takim(x.get("ajan")) for x in c).values()) >                     KUPON_ICI_TAKIM_TAVAN:
+                continue
+            o = 1.0
+            for x in c:
+                o *= float(x["oran"])
+            if not (_alt <= o < _ust):
+                continue
+            _k = kupon_degerlendir(list(c))
+            _k["hedef"] = 0.0          # hedef yok: risk tavanı var
+            bulunan.append(_k)
+    if not bulunan:
+        return []
+    bulunan.sort(key=lambda x: -x["ev_ajan"])
+    sayac = defaultdict(int)
+    out = []
+    for x in bulunan:
+        pidler = [a.get("ajan") for a in x["ayaklar"]]
+        if any(sayac[p] >= AJAN_TAVAN for p in pidler):
             continue
         for p in pidler:
             sayac[p] += 1
@@ -576,6 +708,60 @@ def kendi_testi() -> list[str]:
     if say7 and max(say7.values()) > 2:
         hata.append(f"aynı ayak {max(say7.values())} alternatifte — "
                     "merdiven sahte çeşitlilik üretti")
+
+    # ── EV SIRALAMASI ve TAKIM KARMASI (28.11.2026) ──────────────
+    # ⚠️ Kupon EV'si çarpanlara ayrılır: EV+1 = Π(pᵢ·oᵢ). Sıralama
+    # OLASILIĞA göre yapılırsa en kötü çarpanlı bantlar (1,20 → 0,870 ·
+    # 1,30 → 0,861) öne gelir; ucuz oldukları için olasılıkları yüksek
+    # ama fiyatları o olasılığı ödemiyor.
+    ad9, kr9 = [], {}
+    # A: olasılığı YÜKSEK ama çarpanı düşük   (p=0,80 · o=1,10 → 0,88)
+    # B: olasılığı düşük ama çarpanı YÜKSEK   (p=0,55 · o=1,80 → 0,99)
+    a_, k_ = ay("DUSUK_V1", 1.10, 901, kenar=0.0)
+    ad9.append(a_); kr9["DUSUK_V1"] = k_
+    b_, k2_ = ay("YUKSEK_V1", 1.80, 902, kenar=0.0)
+    ad9.append(b_); kr9["YUKSEK_V1"] = k2_
+    tbl9 = {1.10: {"n": 400, "isabet": 0.80},
+            1.80: {"n": 100, "isabet": 0.55}}
+    z9 = [{**x, "_p": ayak_olasiliklari(x, kr9[x["ajan"]], tbl9)}
+          for x in ad9]
+    z9.sort(key=lambda x: -(x["_p"]["ajan"] * x["oran"]))
+    if z9[0]["ajan"] != "YUKSEK_V1":
+        hata.append("havuz EV'ye göre sıralanmıyor — olasılığı yüksek "
+                    "ama çarpanı düşük ayak öne geçti")
+    # Takım haritası bilinmeyen ajanı kendi başına saymalı (karma şartı
+    # sessizce devre dışı kalmasın)
+    if _takim("YOK_OLAN_AJAN") != "YOK_OLAN_AJAN":
+        hata.append("bilinmeyen ajan takımı yanlış çözümlendi")
+
+    # ── RİSK TAVANLI ÜRETİM (28.11.2026) ─────────────────────────
+    # ⚠️ Hedef tutturmak ZORUNDA DEĞİL; risk tavanı AŞILAMAZ.
+    # Eski merdivende ORAN_TAVAN_KAT (1,20) yüzünden "az riskli"
+    # merdiven bile bandının dışına taşıyordu: hedef 1,45 → tavan 1,74,
+    # üretilen kuponlar 1,61-1,69 (yani ORTA riskli) çıkıyordu.
+    adR, krR = [], {}
+    for i in range(8):
+        a, k = ay(f"R{i}_V1", 1.22, 700 + i, kenar=0.0)
+        adR.append(a)
+        krR[f"R{i}_V1"] = k
+    tblR = {1.20: {"n": 500, "isabet": 0.70}}
+    rz = az_riskli_kuponlar(adR, krR, bant_tablosu=tblR, en_cok=10)
+    if not rz:
+        hata.append("risk tavanlı üretim hiç kupon vermedi")
+    for x in rz:
+        if not (1.15 <= x["oran"] < 1.50):
+            hata.append(f"risk tavanı aşıldı: oran {x['oran']:.3f}")
+            break
+    # Tavan parametreyle daraltılabilmeli
+    rz2 = az_riskli_kuponlar(adR, krR, bant_tablosu=tblR, ust=1.30,
+                             en_cok=10)
+    for x in rz2:
+        if x["oran"] >= 1.30:
+            hata.append(f"daraltılmış tavan aşıldı: {x['oran']:.3f}")
+            break
+    # EV'ye göre sıralı olmalı (en iyi önce)
+    if len(rz) > 1 and rz[0]["ev_ajan"] < rz[-1]["ev_ajan"] - 1e-9:
+        hata.append("risk tavanlı kuponlar EV'ye göre sıralı değil")
 
     # ── KUPON KARNESİ (28.11.2026) ───────────────────────────────
     # 12) İki orantının farkı: z doğru yönde ve büyüklükte olmalı
