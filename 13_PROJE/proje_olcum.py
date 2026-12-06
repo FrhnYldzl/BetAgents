@@ -180,7 +180,9 @@ def veri_karnesi(c) -> dict:
         "SELECT COUNT(*), COUNT(DISTINCT bet_id), "
         "       COUNT(DISTINCT kupon_id), "
         "       SUM(CASE WHEN kickoff IS NULL OR kickoff = '' THEN 1 ELSE 0 END), "
-        "       COUNT(DISTINCT date(kickoff)), "
+        # ⚠️ date() DEĞİL substr(): SQLite date('2026-12-06T19:30:00Z')
+        # metni kabul eder, PostgreSQL etmez. substr iki motorda da aynı.
+        "       COUNT(DISTINCT substr(kickoff, 1, 10)), "
         "       SUM(CASE WHEN sonuc IS NULL THEN 1 ELSE 0 END) "
         "FROM ferhan_kupon_ayak").fetchone()
     ayak, tekil, kupon, kosuz, gun, donmamis = [int(x or 0) for x in r]
@@ -269,6 +271,9 @@ def olcum(sayfa_basligi):
         ileri_tarih = _KS2.ILERI_TARIH
     except Exception as _e2:
         hk, nt, ileri_tarih = None, None, ""
+        st.markdown(f"<div class='v2bos'>Hipotez/analiz okunamadı: "
+                    f"{type(_e2).__name__}: {_e2}</div>",
+                    unsafe_allow_html=True)
 
 
     if hk and hk["hipotez"].get("n"):
@@ -610,8 +615,15 @@ def olcum(sayfa_basligi):
             vk = veri_karnesi(_c4)
         finally:
             _c4.close()
-    except Exception:
+    except Exception as _e4:
+        # ⚠️ YUTMA YOK. İlk yazımda burada çıplak `except: vk = None`
+        # vardı; PostgreSQL hatası yüzünden bölüm canlıda sessizce boş
+        # kaldı ve kimse fark etmedi. Hata görünmeyince bölüm "veri yok"
+        # sanılıyor — oysa kod kırık.
         vk = None
+        st.markdown(f"<div class='v2bos'>Veri karnesi okunamadı: "
+                    f"{type(_e4).__name__}: {_e4}</div>",
+                    unsafe_allow_html=True)
     if vk:
         def _sat(ad, deger, aciklama, kotu=False):
             return ("<tr><td>" + ad + "</td><td class='"

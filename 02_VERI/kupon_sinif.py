@@ -290,6 +290,10 @@ def hipotez_karnesi(conn) -> dict:
 # NEDEN TUTMADI — tek kuponun notu bir hikâye, toplamı bir DERS
 # ----------------------------------------------------------------------
 def neden_tutmadi(conn, asgari_bahis: int = 20) -> dict:
+    # ⚠️ POSTGRESQL UYUMU: FROM içindeki altsorgu TAKMA AD ister (") t")
+    # ve HAVING'de SELECT takma adı kullanılamaz (COUNT(*) yazılır).
+    # SQLite ikisini de bağışlıyor; aliassız sürüm yerelde çalışıp
+    # üretimde patlamıştı.
     """Kuponları BİTİREN ayakları topla: hangi ajan hangi pazarda kırıyor?
 
     ⚠️ Tek kuponun sonuç notu "şu ayak kaybettirdi" der; bilgi taşır ama
@@ -317,7 +321,7 @@ def neden_tutmadi(conn, asgari_bahis: int = 20) -> dict:
         "         MIN(pick) pick, AVG(oran) oran, "
         "         MAX(CASE WHEN sonuc='won' THEN 1 ELSE 0 END) kz "
         "  FROM ferhan_kupon_ayak WHERE sonuc IN ('won','lost') "
-        "  GROUP BY bet_id) GROUP BY ajan, market, pick").fetchall()
+        "  GROUP BY bet_id) t GROUP BY ajan, market, pick").fetchall()
     # 2) AYAK düzeyi: maruziyet ve kupona etkisi.
     mar = conn.execute(
         "SELECT a.ajan, a.market, a.pick, COUNT(*) ayak_n, "
@@ -362,7 +366,7 @@ def neden_tutmadi(conn, asgari_bahis: int = 20) -> dict:
         "  SELECT a.kupon_id, SUM(CASE WHEN a.sonuc='lost' THEN 1 ELSE 0 END)"
         "         AS kirik FROM ferhan_kupon_ayak a "
         "  JOIN ferhan_kupon k ON k.kupon_id = a.kupon_id "
-        "  WHERE k.durum = 'kaybetti' GROUP BY a.kupon_id) "
+        "  WHERE k.durum = 'kaybetti' GROUP BY a.kupon_id) t "
         "GROUP BY kirik ORDER BY kirik").fetchall()
 
     # 3) PAZAR düzeyi — ajandan bağımsız: pazar mı bozuk? Yine tekil bahis.
@@ -372,8 +376,8 @@ def neden_tutmadi(conn, asgari_bahis: int = 20) -> dict:
         "             AVG(oran) oran, "
         "             MAX(CASE WHEN sonuc='won' THEN 1 ELSE 0 END) kz "
         "      FROM ferhan_kupon_ayak WHERE sonuc IN ('won','lost') "
-        "      GROUP BY bet_id) GROUP BY market, pick "
-        "HAVING tekil_n >= ?", (asgari_bahis,)).fetchall()
+        "      GROUP BY bet_id) t GROUP BY market, pick "
+        "HAVING COUNT(*) >= ?", (asgari_bahis,)).fetchall()
     pol = conn.execute(
         "SELECT a.market, a.pick, COUNT(DISTINCT CASE WHEN a.sonuc='lost' "
         "       THEN a.kupon_id END) FROM ferhan_kupon_ayak a "

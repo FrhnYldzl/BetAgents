@@ -1945,7 +1945,7 @@ GROUP BY league_code;""", language="sql")
 FROM signal_snapshots
 WHERE odd_btts_yes IS NOT NULL
   AND fp_btts_model_yes_cal IS NOT NULL
-GROUP BY league_code HAVING n >= 30
+GROUP BY league_code HAVING COUNT(*) >= 30
 ORDER BY kg_edge DESC;""", language="sql")
 
 

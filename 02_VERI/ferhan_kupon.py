@@ -663,7 +663,11 @@ def _ayak_sicili(conn) -> dict:
         "         MIN(pick) pick, AVG(oran) oran, "
         "         MAX(CASE WHEN sonuc = 'won' THEN 1 ELSE 0 END) kz "
         "  FROM ferhan_kupon_ayak WHERE sonuc IN ('won','lost') "
-        "  GROUP BY bet_id) GROUP BY ajan, market, pick").fetchall()
+        # ⚠️ ") t" ŞART — PostgreSQL FROM içindeki altsorguya TAKMA AD
+        # zorunlu kılar, SQLite kılmaz. Aliassız yazılınca yerelde
+        # çalışıp ÜRETİMDE patlıyordu (06.12.2026: analiz sayfasının iki
+        # bölümü canlıda sessizce boş kaldı).
+        "  GROUP BY bet_id) t GROUP BY ajan, market, pick").fetchall()
     out = {}
     for ajan, mkt, pick, n, kaz, ort in r:
         n, kaz, ort = int(n or 0), int(kaz or 0), float(ort or 0)

@@ -56,6 +56,16 @@ GECTI, KALDI, ATLANDI = "GEÇTİ", "KALDI", "atlandı"
 _sonuc: list[tuple[str, str, str, str, float]] = []
 
 
+# PostgreSQL ağzı kontrolünün desenleri — modül düzeyinde derlenir ki
+# her dosya için yeniden kurulmasın.
+_PG_FROM = __import__("re").compile(r"FROM\s*\(", __import__("re").I)
+_PG_KIRP = __import__("re").compile(r"[\"'\s+)]+")
+_PG_HAVING = __import__("re").compile(r"HAVING\s+([a-z_][a-z0-9_]*)\s*[<>=]",
+                                      __import__("re").I)
+_PG_DATE = __import__("re").compile(r"\bdate\s*\(\s*[a-z_.]+\s*\)",
+                                    __import__("re").I)
+_PG_TOPLAC = ("COUNT", "SUM", "AVG", "MIN", "MAX")
+
 def _ekle(asama: str, ad: str, durum: str, not_: str = "",
           sure: float = 0.0) -> None:
     _sonuc.append((asama, ad, durum, not_, sure))
@@ -229,6 +239,62 @@ def asama_sayfa() -> None:
                   f"app_v2._TR_FARK={a} ≠ kupon_fisi.TR_FARKI_SAAT={b}")
     except Exception as e:
         _ekle("2 SAYFA", "saat dilimi tutarlılığı", KALDI, _kisa(e))
+    # ⚠️ POSTGRESQL AĞZI — SQLITE'IN BAĞIŞLADIĞI ŞEY ÜRETİMDE PATLAR
+    # Yerelde her şey SQLite, üretim PostgreSQL. Üç fark sessizce geçip
+    # ancak canlıda ortaya çıkıyor (06.12.2026: analiz sayfasının VERİ ve
+    # "niye tutmadı" bölümleri üretimde boş kaldı; üstelik hata yutulduğu
+    # için bölüm "veri yok" sanıldı):
+    #   1. FROM içindeki altsorgu PG'de TAKMA AD ister:  ) t
+    #   2. HAVING'de SELECT takma adı kullanılamaz → HAVING COUNT(*) >= ?
+    #   3. date('2026-..T..Z') metnini SQLite kabul eder, PG etmez.
+    # Statik kontrol: PG kurulu olmadan da kaçağı yakalar.
+    try:
+        import re as _re
+        _pg = []
+        _atla = (".git", "__pycache__", "arsiv")
+        for _p in sorted(KOK.rglob("*.py")):
+            if any(x in _p.parts for x in _atla):
+                continue
+            try:
+                _m = _p.read_text(encoding="utf-8")
+            except Exception:
+                continue
+            # 1) FROM ( ... ) hemen ardından GROUP/ORDER/HAVING geliyorsa
+            #    takma ad yoktur. Parantez, string parçaları boyunca
+            #    sayılır; SQL'in kendi parantezi dengelidir.
+            for _mt in _re.finditer(_PG_FROM, _m):
+                _i, _d = _mt.end(), 1
+                while _i < len(_m) and _d:
+                    _ch = _m[_i]
+                    if _ch == "(":
+                        _d += 1
+                    elif _ch == ")":
+                        _d -= 1
+                    _i += 1
+                if _d:
+                    continue
+                _kuyruk = _PG_KIRP.sub(" ", _m[_i:_i + 60]).strip()
+                _ilk = (_kuyruk.split() or [""])[0].upper()
+                if _ilk in ("GROUP", "ORDER", "HAVING", "WHERE", "LIMIT"):
+                    _pg.append(_p.name + ": FROM(...) takma adsız → " + _ilk)
+            # 2) HAVING'de SELECT takma adı
+            for _mt in _re.finditer(_PG_HAVING, _m):
+                if _mt.group(1).upper() not in _PG_TOPLAC:
+                    _pg.append(_p.name + ": HAVING " + _mt.group(1) +
+                               " — PG'de SELECT takma adı kullanılamaz")
+            # 3) date(sütun)
+            for _mt in _re.finditer(_PG_DATE, _m):
+                _pg.append(_p.name + ": " + _mt.group(0) +
+                           " — PG metin kabul etmez, substr(...,1,10)")
+        if _pg:
+            _ekle("2 SAYFA", "PostgreSQL ağzı", KALDI,
+                  " · ".join(sorted(set(_pg))[:4]))
+        else:
+            _ekle("2 SAYFA", "PostgreSQL ağzı", GECTI,
+                  "altsorgu takma adı · HAVING · date() temiz")
+    except Exception as e:
+        _ekle("2 SAYFA", "PostgreSQL ağzı", KALDI, _kisa(e))
+
     # ⚠️ KILL-SWITCH EŞİĞİ TEK SAYI OLMALI. finans.py kuralı UYGULAR,
     # proje_veri.py kuralı YAZAR. Ayrışırlarsa Kurallar sayfası bir eşik
     # yazarken kod başka eşikle karar verir — kullanıcı neye göre
