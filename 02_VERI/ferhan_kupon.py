@@ -45,6 +45,10 @@ import db  # noqa: E402
 # Karne için asgari kupon sayısı: altında kalibrasyon farkı gürültüdür.
 ASGARI_KUPON = 20
 
+# Ayak sicili için asgari ayak sayısı. kasa.ASGARI_N ile aynı eşik:
+# altında "bu ajan bu pazarda iyi/kötü" demek kanıt değil izlenim olur.
+ASGARI_AYAK = 30
+
 # STANDART BAHİS — her kupon 100 TL oynanmış gibi kaydedilir (kullanıcı
 # kararı, 01.11.2026). Sabit olması şart: değişken bahisle kuponların
 # getirisi karşılaştırılamaz, iyi kupon mu büyük bahis mi anlaşılmaz.
@@ -168,6 +172,17 @@ def kur(conn=None) -> None:
                 # Gerekçe NEDEN oynandığını, sonuç notu NE OLDUĞUNU yazar;
                 # ikisi yan yana durmazsa ders çıkarılamaz.
                 ("ferhan_kupon", "sonuc_notu", "TEXT"),
+                # ⚠️ AYAK SONUCUNU DONDURAN SÜTUNLAR. Kullanıcı (06.12.2026):
+                # "ajanlarda maç bazlı tuttuğumuzu kupon için yapacağız".
+                # Ayağın tuttuğu/tutmadığı eskiden HER SORGUDA paper_bets'e
+                # CAST'li JOIN ile canlı soruluyordu. İki sakıncası vardı:
+                #  · kuponun tarihi kendi kaydında durmuyordu — paper_bets
+                #    budanırsa/düzeltilirse geçmiş sessizce değişirdi;
+                #  · CAST'li eşitlik indeksi kullanmıyor (bkz. denetimdeki
+                #    aynı tuzak), her kupon için tam tarama demekti.
+                # Artık sonuç KAPANIŞTA bir kez yazılır, sonra okunur.
+                ("ferhan_kupon_ayak", "sonuc", "TEXT"),
+                ("ferhan_kupon_ayak", "sonuc_ts", "TEXT"),
                 ("ferhan_kupon_ayak", "p_piyasa", "REAL"),
                 ("ferhan_kupon_ayak", "kenar", "REAL"),
                 ("ferhan_kupon_ayak", "kanit", "INTEGER"),
@@ -203,14 +218,32 @@ def ayak_gerekcesi(a: dict) -> str:
     oran = float(a.get("oran") or 0)
     p = float(a.get("p") or 0)
     ajan = str(a.get("ajan") or "?")
+    ima = float(a.get("ima") or 0)
+    taban = str(a.get("taban") or "")
+    # ⚠️ METİN HESABI ANLATMAK ZORUNDA. Burada bir süre "1/oran + kenar
+    # alt sınırı" yazıyordu; oysa sayı çoktan ÖLÇÜLEN BANT oranından
+    # geliyordu (1,14 için 1/1,14+0,043 = %92,0 olurdu, deftere yazılan
+    # %79,3'tü — yani metin kendi sayısını açıklamıyordu). Yanlış
+    # açıklama, yanlış sayıdan daha sinsi: sayı denetlenir, açıklamaya
+    # inanılır.
+    if taban == "olcum":
+        tn = int(a.get("taban_n") or 0)
+        fark = p - (1.0 / max(oran, 1e-9) / max(ima, 1.0))
+        return (f"{ajan} · şans = AYNI FİYAT BANDINDA ölçülen gerçekleşme "
+                f"oranı = %{_yz(p)} (n={tn}; fiyatın marjsız imâsından "
+                f"{'+' if fark >= 0 else '−'}{_yz(abs(fark))}p). Bant oranı "
+                f"marjı da ajanların toplu becerisini de içinde taşır; "
+                f"üstüne kenar EKLENMEZ.")
+    if taban == "fiyat":
+        return (f"{ajan} · bandında ölçüm yok → şans = piyasanın MARJSIZ "
+                f"olasılığı: 1/{_sy(oran)} ÷ {_sy(ima, 3)} = %{_yz(p)}")
+    # taban bilgisi yok (eski kayıt ya da başka üretici)
     if a.get("kanit"):
         kenar = float(a.get("kenar") or 0)
-        return (f"{ajan} · KANIT VAR → şans = 1/{_sy(oran)} + kenar alt sınırı "
-                f"({_yz(kenar)}p) = %{_yz(p)}")
-    ima = float(a.get("ima") or 0)
-    return (f"{ajan} · kanıt yok (ölçülmüş kenar kullanılmadı) → şans = "
-            f"piyasanın MARJSIZ olasılığı: 1/{_sy(oran)} ÷ {_sy(ima, 3)} "
-            f"= %{_yz(p)}")
+        return (f"{ajan} · KANIT VAR → şans %{_yz(p)} "
+                f"(marjsız fiyattan {_yz(kenar)}p fark)")
+    return (f"{ajan} · kanıt yok → şans = piyasanın MARJSIZ olasılığı: "
+            f"1/{_sy(oran)} ÷ {_sy(ima, 3)} = %{_yz(p)}")
 
 
 def kupon_gerekcesi(k: dict, bahis: float = None) -> str:
@@ -352,7 +385,7 @@ def sonuclandir(conn=None) -> dict:
         sayac = {"kazandi": 0, "kaybetti": 0, "iptal": 0, "acik": 0}
         for kid, oran, bahis in acik:
             ayak = conn.execute(
-                "SELECT a.bet_id, b.status FROM ferhan_kupon_ayak a "
+                "SELECT a.sira, b.status FROM ferhan_kupon_ayak a "
                 "LEFT JOIN paper_bets b ON CAST(b.bet_id AS TEXT) = a.bet_id "
                 "WHERE a.kupon_id = ?", (kid,)).fetchall()
             if not ayak:
@@ -380,10 +413,18 @@ def sonuclandir(conn=None) -> dict:
             else:
                 donen = 0.0
             not_ = _sonuc_notu(conn, kid, yeni, oran, b, donen)
+            simdi = _ts()
+            # Ayak sonucunu DONDUR: kupon kapandığı anda her ayağın ne
+            # olduğu kuponun kendi satırına yazılır. Bundan sonra kartlar
+            # ve ölçüm bu dondurulmuş değeri okur, paper_bets'e sormaz.
+            for sira, d in ayak:
+                conn.execute("UPDATE ferhan_kupon_ayak SET sonuc = ?, "
+                             "sonuc_ts = ? WHERE kupon_id = ? AND sira = ?",
+                             ((d or "open"), simdi, kid, sira))
             conn.execute("UPDATE ferhan_kupon SET durum = ?, sonuc_ts = ?, "
                          "donen = ?, kar = ?, sonuc_notu = ? "
                          "WHERE kupon_id = ?",
-                         (yeni, _ts(), donen, donen - b, not_, kid))
+                         (yeni, simdi, donen, donen - b, not_, kid))
             sayac[yeni] += 1
         conn.commit()
         return sayac
@@ -585,6 +626,215 @@ def son_kuponlar(conn=None, en_cok: int = 40) -> list[dict]:
             conn.close()
 
 
+# ----------------------------------------------------------------------
+# KUPON KARTI — "oynasaydık tutar mıydı" + "niye tutmadı"
+# ----------------------------------------------------------------------
+# Kullanıcı (06.12.2026), ölçümün tanımı:
+#   "1- Kuponu yapıyorsun bana oyna diyorsun ya, ben oynasam da oynamasam
+#    da bu kuponu oynasaydık tutar mıydı tutmaz mıydı? Bunu ölçüp geleceğe
+#    veri taşımak için ajanlarda maç bazlı tuttuğumuzu kupon için yapacağız
+#    2- Kuponları da ajanlardaki karta benzer ama biraz daha detaylı...
+#    3- Gerekçesi oluştururken de yapıyoruz ya, sonrasında niye tutmadı
+#    gerekçesi de olmalı."
+#
+# ⚠️ ÖLÇÜM OYNAMAYA BAĞLI DEĞİL. sonuclandir() zaten `oynandi` alanına
+# BAKMADAN her kuponu kapatır; yani defterdeki 1300+ kuponun hepsi
+# "oynasaydık ne olurdu" sorusunun cevabını taşıyor. Para muhasebesi
+# (oynandi=1) bundan AYRI durur — ikisini karıştırmak ölçümü 4 kupona
+# düşürürdü. hipotez_karnesi() ikisini yan yana ama ayrı gösterir.
+
+
+def _ayak_sicili(conn) -> dict:
+    """(ajan · pazar · seçim) başına ÖLÇÜLEN ayak sicili.
+
+    ⚠️ Kartın asıl değeri bu. Ayağın yanında modelin İDDİASI (p) değil,
+    o ajanın o pazarda gerçekleşen isabeti durur. İddia bedava, sicil
+    pahalı. Karar veren sayı `carpan` = isabet × ortalama oran: kupon
+    EV'si ayakların bu çarpanlarının çarpımıdır, o yüzden 1'in altındaki
+    her ayak kuponu matematiksel olarak aşağı çeker — olasılığı yüksek
+    görünse bile.
+    """
+    # ⚠️ TEKİL BAHİS SAYILIR, AYAK SAYILMAZ. Aynı bahis birçok kuponda
+    # tekrar eder (defterde 4,6 kat, bir çiftte 12,8 kata kadar). Ayakla
+    # saymak isabet oranını bozmaz ama kanıtı kat kat şişirir.
+    r = conn.execute(
+        "SELECT ajan, market, pick, COUNT(*), SUM(kz), AVG(oran) FROM ("
+        "  SELECT bet_id, MIN(ajan) ajan, MIN(market) market, "
+        "         MIN(pick) pick, AVG(oran) oran, "
+        "         MAX(CASE WHEN sonuc = 'won' THEN 1 ELSE 0 END) kz "
+        "  FROM ferhan_kupon_ayak WHERE sonuc IN ('won','lost') "
+        "  GROUP BY bet_id) GROUP BY ajan, market, pick").fetchall()
+    out = {}
+    for ajan, mkt, pick, n, kaz, ort in r:
+        n, kaz, ort = int(n or 0), int(kaz or 0), float(ort or 0)
+        if not n:
+            continue
+        isabet = kaz / n
+        out[(ajan, mkt, pick)] = {
+            "n": n, "kazanan": kaz, "isabet": isabet, "ort_oran": ort,
+            "carpan": isabet * ort, "yeterli": n >= ASGARI_AYAK}
+    return out
+
+
+def kupon_karti(kupon_id: str, conn=None, sicil: dict = None) -> dict:
+    """TEK kuponun tam kartı — ajan kartının kupon karşılığı, daha detaylı.
+
+    Ajan kartı tek bahsi gösterir; kupon kartı birden fazla ayağı, onların
+    birbiriyle çarpımını ve kuponu BİTİREN ayağı göstermek zorunda. Üç
+    bölüm döner:
+      · hipotez  — oynanmasa da hesaplanmış sonuç (asıl ölçüm)
+      · ayaklar  — her ayak + dondurulmuş sonucu + ajanın o pazardaki sicili
+      · journal  — oynamadan önceki gerekçe · oyundan sonraki sonuç notu
+    """
+    kapat = conn is None
+    conn = conn or db.connect()
+    try:
+        kur(conn)
+        k = conn.execute(
+            "SELECT kupon_id, uretim_ts, tip, ayak, oran, sans, fiyat_sansi, "
+            "       bek_getiri, durum, sonuc_ts, COALESCE(bahis,?), donen, "
+            "       kar, gerekce, sonuc_notu, oynandi, gercek_bahis, "
+            "       atlama_sebebi FROM ferhan_kupon WHERE kupon_id = ?",
+            (BAHIS, kupon_id)).fetchone()
+        if not k:
+            return {}
+        if sicil is None:
+            sicil = _ayak_sicili(conn)
+        # Dondurulmuş sonucu oku; henüz donmamışsa (kupon açık) canlı bak.
+        A = conn.execute(
+            "SELECT a.sira, a.ev, a.dep, a.market, a.pick, a.oran, a.p, "
+            "       a.ajan, a.kickoff, a.gerekce, a.kanit, a.kenar, "
+            "       COALESCE(a.sonuc, b.status, 'open'), b.league, "
+            "       b.home_score, b.away_score "
+            "FROM ferhan_kupon_ayak a "
+            "LEFT JOIN paper_bets b ON CAST(b.bet_id AS TEXT) = a.bet_id "
+            "WHERE a.kupon_id = ? ORDER BY a.sira", (kupon_id,)).fetchall()
+    finally:
+        if kapat:
+            conn.close()
+
+    (kid, ts, tip, ayak, oran, sans, piy, bg, durum, sts, bahis, donen,
+     kar, gerekce, sonuc_notu, oynandi, gb, atlama) = k
+    oran = float(oran or 0)
+    bahis = float(bahis or BAHIS)
+
+    ayaklar, carpim, kiran = [], 1.0, []
+    for (sira, ev, dep, mkt, pick, ao, ap, ajan, ko, agk, kanit, kenar,
+         asonuc, lig, hs, as_) in A:
+        sc = sicil.get((ajan, mkt, pick), {})
+        ao = float(ao or 0)
+        if sc.get("carpan"):
+            carpim *= sc["carpan"]
+        d = {"sira": int(sira or 0), "ev": ev or "", "dep": dep or "",
+             "market": mkt or "", "pick": pick or "", "oran": ao,
+             "p": float(ap or 0), "ajan": ajan or "?", "kickoff": ko,
+             "lig": lig or "", "gerekce": agk or "",
+             "kanit": bool(kanit), "kenar": float(kenar or 0),
+             "sonuc": asonuc or "open",
+             "skor": (None if hs is None or as_ is None
+                      else f"{int(hs)}-{int(as_)}"),
+             # ajanın bu pazardaki ÖLÇÜLEN sicili (yoksa boş sözlük)
+             "sicil": sc,
+             # modelin iddiası ile ölçülen isabetin farkı
+             "iddia_fark": (float(ap or 0) - sc["isabet"]) if sc else None}
+        if d["sonuc"] == "lost":
+            kiran.append(d)
+        ayaklar.append(d)
+
+    # ── HİPOTEZ: oynanmış olsa ne olurdu ──────────────────────────────
+    # ⚠️ Standart bahisle hesaplanır (BAHIS), gerçek para değil. Gerçek
+    # para yalnız oynandi=1 kuponlarda anlamlı; ikisi ayrı sütun.
+    bitti = durum in ("kazandi", "kaybetti", "iptal")
+    if durum == "kazandi":
+        h_donen = bahis * oran
+    elif durum == "iptal":
+        h_donen = bahis
+    elif durum == "kaybetti":
+        h_donen = 0.0
+    else:
+        h_donen = None
+    hipotez = {
+        "bitti": bitti, "durum": durum,
+        "bahis": bahis, "donen": h_donen,
+        "kar": None if h_donen is None else h_donen - bahis,
+        "getiri": None if h_donen is None else (h_donen - bahis) / bahis,
+        # söylenen şans vs kuponun oranının gerektirdiği isabet
+        "soylenen": float(sans or 0),
+        "basabas": (1.0 / oran) if oran > 1 else 0.0,
+        # ölçülen ayak sicillerinden kurulan çarpım: kuponun KANITA
+        # dayalı şansı. Modelin söylediğinden sapıyorsa kart bunu gösterir.
+        "sicil_carpani": carpim if carpim != 1.0 else None,
+        "kacan_ayak": len(kiran), "toplam_ayak": len(ayaklar)}
+
+    return {
+        "kupon_id": kid, "uretim_ts": ts, "tip": tip,
+        "ayak": int(ayak or 0), "oran": oran,
+        "sans": float(sans or 0), "fiyat_sansi": float(piy or 0),
+        "bek_getiri": float(bg or 0), "durum": durum, "sonuc_ts": sts,
+        "ayaklar": ayaklar, "kiran_ayaklar": kiran, "hipotez": hipotez,
+        # ── JOURNAL: iki yakası ───────────────────────────────────────
+        "journal": {"once": gerekce or "", "sonra": sonuc_notu or ""},
+        # ── GERÇEK PARA: ölçümden AYRI ────────────────────────────────
+        "gercek": {"oynandi": None if oynandi is None else int(oynandi),
+                   "bahis": None if gb is None else float(gb),
+                   "donen": None if donen is None else float(donen),
+                   "kar": None if kar is None else float(kar),
+                   "atlama_sebebi": atlama or ""}}
+
+
+def geriye_doldur(conn=None) -> dict:
+    """Kapanmış geçmişe ayak sonucunu ve sonuç notunu SONRADAN yaz.
+
+    ⚠️ Gerekli, çünkü iki alan da sonradan eklendi: defterde kapanmış
+    1300+ kupon var ama hiçbirinde ne dondurulmuş ayak sonucu ne de
+    "niye tutmadı" notu yoktu. Geçmişi doldurmazsak ölçüm yalnız
+    bugünden sonrasını görür — oysa kanıtın çoğu geçmişte.
+
+    Yalnız EKSİK olanı yazar; var olanı EZMEZ (not elle düzeltilmişse
+    kaybolmasın).
+    """
+    kapat = conn is None
+    conn = conn or db.connect()
+    try:
+        kur(conn)
+        # 1) Ayak sonuçlarını dondur — kapanmış kuponların ayakları.
+        ay = conn.execute(
+            "SELECT a.kupon_id, a.sira, b.status "
+            "FROM ferhan_kupon_ayak a "
+            "JOIN ferhan_kupon k ON k.kupon_id = a.kupon_id "
+            "LEFT JOIN paper_bets b ON CAST(b.bet_id AS TEXT) = a.bet_id "
+            "WHERE a.sonuc IS NULL "
+            "AND k.durum IN ('kazandi','kaybetti','iptal')").fetchall()
+        simdi = _ts()
+        for kid, sira, st in ay:
+            conn.execute("UPDATE ferhan_kupon_ayak SET sonuc = ?, "
+                         "sonuc_ts = ? WHERE kupon_id = ? AND sira = ?",
+                         ((st or "open"), simdi, kid, sira))
+        conn.commit()
+        # 2) Sonuç notlarını yaz — notu olmayan kapanmış kuponlar.
+        K = conn.execute(
+            "SELECT kupon_id, durum, oran, COALESCE(bahis,?), donen "
+            "FROM ferhan_kupon WHERE durum IN ('kazandi','kaybetti','iptal') "
+            "AND (sonuc_notu IS NULL OR sonuc_notu = '')",
+            (BAHIS,)).fetchall()
+        for kid, durum, oran, bahis, donen in K:
+            b = float(bahis or BAHIS)
+            if donen is None:
+                donen = (b * float(oran or 0) if durum == "kazandi"
+                         else b if durum == "iptal" else 0.0)
+            not_ = _sonuc_notu(conn, kid, durum, oran, b, donen)
+            if not_:
+                conn.execute("UPDATE ferhan_kupon SET sonuc_notu = ?, "
+                             "donen = COALESCE(donen, ?), "
+                             "kar = COALESCE(kar, ?) WHERE kupon_id = ?",
+                             (not_, donen, float(donen) - b, kid))
+        conn.commit()
+        return {"ayak": len(ay), "not": len(K)}
+    finally:
+        if kapat:
+            conn.close()
+
+
 def kendi_testi() -> list[str]:
     """Uçtan uca geçici SQLite üzerinde: kaydet → sonuçlandır → karne."""
     import os
@@ -603,12 +853,14 @@ def kendi_testi() -> list[str]:
         # şemaya karşı koşturur: son_kuponlar'a `league` eklendiğinde
         # test "no such column" ile düştü — doğru davranış, ama stub
         # şema ile gerçek şema ayrışırsa test ürünü değil kendini sınar.
+        # kupon_karti skoru da okuyor (kartta "2-1" yazması için):
+        # stub şema gerçek şemanın OKUNAN her sütununu taşımalı.
         c.execute("CREATE TABLE paper_bets (bet_id TEXT, status TEXT, "
-                  "league TEXT)")
+                  "league TEXT, home_score INTEGER, away_score INTEGER)")
         for bid, st in (("1", "won"), ("2", "won"), ("3", "lost"),
                         ("4", "open"), ("5", "void"), ("6", "void")):
-            c.execute("INSERT INTO paper_bets VALUES (?,?,?)",
-                      (bid, st, "ALL"))
+            c.execute("INSERT INTO paper_bets VALUES (?,?,?,?,?)",
+                      (bid, st, "ALL", 2, 1))
         c.commit()
         kur(c)
 
@@ -686,6 +938,87 @@ def kendi_testi() -> list[str]:
             hata.append("atlanan kupon para hesabını değiştirdi")
         if p2["atlanan"] != 1:
             hata.append("atlanan sayısı 1 olmalı")
+        # ══════════════════════════════════════════════════════════
+        # KUPON KARTI ve AYAK SONUCUNUN DONDURULMASI
+        # ══════════════════════════════════════════════════════════
+        # 1) Ayak sonucu KAPANIŞTA donmuş olmalı. Donmazsa kuponun
+        #    tarihi paper_bets'e bağlı kalır; o tablo düzeltilince
+        #    geçmiş sessizce değişir.
+        donmus = c.execute(
+            "SELECT COUNT(*) FROM ferhan_kupon_ayak a "
+            "JOIN ferhan_kupon k ON k.kupon_id = a.kupon_id "
+            "WHERE k.durum IN ('kazandi','kaybetti','iptal') "
+            "AND a.sonuc IS NULL").fetchone()[0]
+        if donmus:
+            hata.append(f"{donmus} ayağın sonucu kapanışta dondurulmadı")
+        # 2) Donmuş değer paper_bets ile AYNI olmalı (kopya değil, kayıt).
+        capraz = c.execute(
+            "SELECT COUNT(*) FROM ferhan_kupon_ayak a "
+            "JOIN paper_bets b ON CAST(b.bet_id AS TEXT) = a.bet_id "
+            "WHERE a.sonuc IS NOT NULL AND a.sonuc <> b.status").fetchone()[0]
+        if capraz:
+            hata.append(f"{capraz} ayakta donmuş sonuç paper_bets'ten farklı")
+        # 3) KART: hipotez oynanmış olup olmamasından BAĞIMSIZ.
+        #    kid oynandı işaretli, kid2 atlandı; ikisinin de hipotezi
+        #    hesaplanmalı — ölçümü işarete bağlamak kanıtı yok eder.
+        for _kid, _bek in ((kid, "kazandi"), (kid2, "kaybetti")):
+            kk = kupon_karti(_kid, conn=c)
+            if not kk:
+                hata.append(f"kart boş döndü: {_kid}")
+                continue
+            H = kk["hipotez"]
+            if kk["durum"] != _bek:
+                hata.append(f"kart durumu {_bek} olmalı, {kk['durum']}")
+            if not H["bitti"]:
+                hata.append("kapanmış kuponun hipotezi bitmemiş sayıldı")
+            # Standart bahisle: kazanan 100×2,00=200 · kaybeden 0
+            _bd = 200.0 if _bek == "kazandi" else 0.0
+            if abs(float(H["donen"] or 0) - _bd) > 1e-6:
+                hata.append(f"hipotez dönen {_bd} olmalı, {H['donen']}")
+            # ⚠️ GERÇEK PARA HİPOTEZE KARIŞMAMALI. kid 250 TL ile
+            # oynandı; hipotez yine 100 TL standart bahisle hesaplanır.
+            if abs(H["bahis"] - BAHIS) > 1e-6:
+                hata.append(f"hipotez standart bahisle hesaplanmalı "
+                            f"({BAHIS}), {H['bahis']}")
+        # 4) Kaybeden kuponda KIRAN AYAK bulunmalı, kazananda olmamalı.
+        k_kayip = kupon_karti(kid2, conn=c)
+        if not k_kayip["kiran_ayaklar"]:
+            hata.append("kaybeden kuponda kıran ayak bulunamadı")
+        if kupon_karti(kid, conn=c)["kiran_ayaklar"]:
+            hata.append("kazanan kuponda kıran ayak gösterildi")
+        # 5) SONUÇ NOTU yazılmış olmalı ve kaybettiren ayağı ADIYLA
+        #    anmalı — "tutmadı" demek bilgi taşımaz.
+        if not k_kayip["journal"]["sonra"]:
+            hata.append("kaybeden kuponun sonuç notu yazılmadı")
+        elif "✗" not in k_kayip["journal"]["sonra"]:
+            hata.append("sonuç notu kaybettiren ayağı işaretlemiyor")
+        # 6) SİCİL TEKİL BAHİS SAYMALI, AYAK SAYMAMALI. Testte bet_id
+        #    "1" üç ayrı kupona girdi (4 ayak toplamı). Sicil 1 saymalı.
+        sc = _ayak_sicili(c)
+        anahtar = ("A", "1X2", "1")
+        if anahtar not in sc:
+            hata.append("ayak sicili üretilmedi")
+        else:
+            # kapanmış kuponlardaki tekil bahisler: 1,2,3,5,6 (4 açık)
+            # bunlardan won/lost olanlar: 1(won) 2(won) 3(lost) = 3
+            if sc[anahtar]["n"] != 3:
+                hata.append(
+                    f"sicil TEKİL BAHİS saymalı (3), {sc[anahtar]['n']} "
+                    f"saydı — ayakla sayınca kanıt şişer")
+        # 7) GERİYE DOLDURMA: sonucu silinmiş ayağı yeniden yazmalı.
+        c.execute("UPDATE ferhan_kupon_ayak SET sonuc = NULL "
+                  "WHERE kupon_id = ?", (kid2,))
+        c.execute("UPDATE ferhan_kupon SET sonuc_notu = '' "
+                  "WHERE kupon_id = ?", (kid2,))
+        c.commit()
+        gd = geriye_doldur(c)
+        if not gd["ayak"] or not gd["not"]:
+            hata.append(f"geriye_doldur eksik çalıştı: {gd}")
+        if c.execute("SELECT COUNT(*) FROM ferhan_kupon_ayak WHERE "
+                     "kupon_id = ? AND sonuc IS NULL",
+                     (kid2,)).fetchone()[0]:
+            hata.append("geriye_doldur ayak sonucunu yazmadı")
+
         # ⚠️ Kalibrasyon karnesi oynamadan BAĞIMSIZ olmalı
         kr3 = karne(c)
         if kr3["sonuclanan"] != 2:

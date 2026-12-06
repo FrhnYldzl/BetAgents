@@ -511,6 +511,13 @@ def defter_bicimi(k: dict, bulgular: list[dict] | None = None) -> dict:
                      "p": a["_p"]["ajan"], "p_piyasa": a["_p"]["piyasa"],
                      "kenar": a["_p"]["ajan"] - a["_p"]["piyasa"],
                      "kanit": a["_p"]["yeterli"],
+                     # ⚠️ OLASILIK NEREDEN GELDİ. Bu iki alan olmadan
+                     # gerekçe metni kaynağı bilemiyordu ve eski formülü
+                     # ("1/oran + kenar") anlatıyordu — hesap yeni taban
+                     # ile yapılırken açıklama eskiyi yazmak, journal'ı
+                     # okuyan herkesi yanıltır.
+                     "taban": a["_p"].get("taban"),
+                     "taban_n": a["_p"].get("taban_n"),
                      "ima": a.get("ima"), "kickoff": a.get("kickoff")}
                     for a in k["ayaklar"]],
     }

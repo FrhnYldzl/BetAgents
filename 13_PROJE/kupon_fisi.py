@@ -312,8 +312,192 @@ def olcu_seridi(k: dict) -> str:
     return "<div class='kf-olcu'>" + "".join(p) + "</div>"
 
 
+# ----------------------------------------------------------------------
+# KUPON KARTI — ajan kartının kupon karşılığı, daha detaylı
+# ----------------------------------------------------------------------
+# Kullanıcı (06.12.2026): "Kuponları da ajanlardaki karta benzer ama biraz
+# daha detaylı, farklı konular da olduğundan birden fazla maç vs. gibi."
+#
+# Ajan kartı TEK bahsi gösterir. Kupon kartı göstermek zorunda olduğu üç
+# şey daha var: ayakların birbiriyle çarpımı, kuponu BİTİREN ayak, ve her
+# ayağın yanında o ajanın o pazardaki ÖLÇÜLEN sicili. Üçüncüsü kartın
+# asıl değeri: modelin "bu ayak %90" demesi bedava, o ajanın o pazarda
+# ölçülen %62'si pahalı bilgi.
+
+# Hipotez hükmü — oynanıp oynanmadığına BAKMAZ.
+HIPOTEZ_ADI = {
+    "kazandi": ("OYNASAYDIK KAZANIRDI", "kz"),
+    "kaybetti": ("OYNASAYDIK KAYBEDERDİK", "kb"),
+    "iptal": ("İPTAL — BAHİS GERİ", "ip"),
+    "acik": ("HENÜZ BELLİ DEĞİL", "ac"),
+}
+
+
+def _carpan_rozeti(sc: dict) -> str:
+    """Ayağın yanındaki sicil rozeti: ölçülen isabet ve EV çarpanı.
+
+    ⚠️ Çarpan (isabet × oran) 1'in altındaysa o ayak kuponu uzun vadede
+    AŞAĞI çeker — isabeti %90 olsa bile. Kupon EV'si ayak çarpanlarının
+    çarpımı olduğu için bu tek sayı ayağın değerini tam olarak söyler.
+    Kanıt eşiğinin (30 tekil bahis) altındaysa hüküm YAZILMAZ: az veriyle
+    "bu ajan kötü" demek izlenimi kanıt gibi sunmak olurdu.
+    """
+    if not sc or not sc.get("n"):
+        return "<i class='kf-sc yok'>sicil yok</i>"
+    n = int(sc.get("n") or 0)
+    isabet = float(sc.get("isabet") or 0)
+    carpan = float(sc.get("carpan") or 0)
+    if not sc.get("yeterli"):
+        return ("<i class='kf-sc az'>sicil " + _n(isabet * 100, 0) +
+                "% · n=" + str(n) + " · kanıt az</i>")
+    sinif = "iyi" if carpan >= 1.0 else "kotu"
+    return ("<i class='kf-sc " + sinif + "'>sicil " + _n(isabet * 100, 0) +
+            "% · çarpan " + _n(carpan, 3) + " · n=" + str(n) + "</i>")
+
+
+def kart(kk: dict) -> str:
+    """ferhan_kupon.kupon_karti() çıktısını karta çevir."""
+    if not kk:
+        return ""
+    H = kk.get("hipotez") or {}
+    durum = str(kk.get("durum") or "acik")
+    ad, sinif = HIPOTEZ_ADI.get(durum, HIPOTEZ_ADI["acik"])
+    oran = float(kk.get("oran") or 0)
+    p = []
+
+    # ── BAŞLIK: hipotez hükmü ────────────────────────────────────────
+    p.append("<div class='kk'>")
+    p.append("<div class='kk-bas " + sinif + "'>"
+             "<b>" + ad + "</b>"
+             "<span>" + str(kk.get("tip") or "") + " · " +
+             str(kk.get("ayak") or 0) + " maç · oran " + _n(oran, 2) +
+             "</span></div>")
+
+    # ── HİPOTEZ ŞERİDİ: standart bahisle para ────────────────────────
+    bahis = float(H.get("bahis") or 100.0)
+    satir = ["<span><i>STANDART BAHİS</i><b>" + _tl(bahis) + "</b></span>"]
+    if H.get("donen") is not None:
+        satir.append("<span><i>DÖNERDİ</i><b>" +
+                     _tl(float(H["donen"])) + "</b></span>")
+        kar = float(H.get("kar") or 0)
+        satir.append("<span class='" + ("kz" if kar > 0 else "kb") +
+                     "'><i>KÂR</i><b>" + ("+" if kar > 0 else "") +
+                     _tl(kar) + "</b></span>")
+    satir.append("<span><i>SÖYLENEN ŞANS</i><b>" +
+                 _n(float(H.get("soylenen") or 0) * 100, 1) + "%</b></span>")
+    satir.append("<span><i>BAŞABAŞ</i><b>" +
+                 _n(float(H.get("basabas") or 0) * 100, 1) + "%</b></span>")
+    # Kanıta dayalı şans: ayak sicillerinden kurulan çarpım.
+    sc_c = H.get("sicil_carpani")
+    if sc_c:
+        satir.append("<span class='" + ("kz" if sc_c >= 1 else "kb") +
+                     "'><i>SİCİL ÇARPANI</i><b>" + _n(sc_c, 3) +
+                     "</b></span>")
+    p.append("<div class='kk-olcu'>" + "".join(satir) + "</div>")
+
+    # ── AYAKLAR: sonuç + sicil ───────────────────────────────────────
+    p.append("<div class='kk-ayaklar'>")
+    for a in kk.get("ayaklar") or []:
+        im, ims = AYAK_IM.get(str(a.get("sonuc") or ""), ("•", "ac"))
+        pz, sc = pazar_secim(a.get("market") or "", a.get("pick") or "")
+        kiran = " kiran" if a.get("sonuc") == "lost" else ""
+        p.append("<div class='kk-ayak" + kiran + "'>")
+        p.append("<span class='kk-im " + ims + "'>" + im + "</span>")
+        p.append("<span class='kk-mac'>" +
+                 _kacir(str(a.get("ev") or "")) + " – " +
+                 _kacir(str(a.get("dep") or "")) +
+                 ("<em>" + _kacir(str(a.get("skor"))) + "</em>"
+                  if a.get("skor") else "") + "</span>")
+        p.append("<span class='kk-pazar'>" + _kacir(pz) + " · <b>" +
+                 _kacir(sc) + "</b></span>")
+        p.append("<span class='kk-oran'>" + _n(a.get("oran") or 0, 2) +
+                 "</span>")
+        p.append("<span class='kk-ajan'>" +
+                 _kacir(str(a.get("ajan") or "?").split("_")[0]) + "</span>")
+        p.append(_carpan_rozeti(a.get("sicil") or {}))
+        p.append("</div>")
+    p.append("</div>")
+
+    # ── JOURNAL: iki yakası ──────────────────────────────────────────
+    J = kk.get("journal") or {}
+    jp = []
+    if J.get("once"):
+        jp.append("<details class='kf-jr'><summary>gerekçe · oynamadan "
+                  "önce</summary><pre>" + _kacir(J["once"]) +
+                  "</pre></details>")
+    if J.get("sonra"):
+        jp.append("<details class='kf-jr son' open><summary>niye tutmadı · "
+                  "oyundan sonra</summary><pre>" + _kacir(J["sonra"]) +
+                  "</pre></details>")
+    if jp:
+        p.append("<div class='kf-jr-sar'>" + "".join(jp) + "</div>")
+
+    # ── GERÇEK PARA: ölçümden AYRI, karıştırılmasın ──────────────────
+    G = kk.get("gercek") or {}
+    if G.get("oynandi") == 1:
+        p.append("<div class='kk-gercek oyn'>GERÇEKTEN OYNANDI · bahis " +
+                 _tl(float(G.get("bahis") or 0)) + " · dönen " +
+                 _tl(float(G.get("donen") or 0)) + "</div>")
+    else:
+        p.append("<div class='kk-gercek'>OYNANMADI — yukarıdaki sayılar "
+                 "hipotez, gerçek para değil</div>")
+    p.append("</div>")
+    return "".join(p)
+
+
 CSS = """
 <style>
+/* ── KUPON KARTI ─────────────────────────────────────────────── */
+.kk{border:1px solid var(--line-2);background:var(--panel);margin:0 0 10px;}
+.kk-bas{display:flex;align-items:baseline;gap:10px;padding:7px 12px;
+    border-bottom:1px solid var(--line-2);flex-wrap:wrap;}
+.kk-bas b{font-size:12px;font-weight:800;letter-spacing:.06em;}
+.kk-bas span{font-family:var(--mono,ui-monospace,monospace);font-size:10.5px;
+    color:var(--ink-3);letter-spacing:.06em;}
+.kk-bas.kz b{color:var(--yesil,#0b7a3b);}
+.kk-bas.kb b{color:var(--kirmizi,#b3261e);}
+.kk-bas.ac b{color:var(--ink-2);}
+.kk-bas.ip b{color:var(--ink-3);}
+.kk-olcu{display:flex;flex-wrap:wrap;gap:0;border-bottom:1px solid
+    var(--line-2);background:var(--satir-alt,#f6f9fb);}
+.kk-olcu span{flex:1 1 90px;padding:6px 10px;border-right:1px solid
+    var(--line-2);display:flex;flex-direction:column;gap:1px;}
+.kk-olcu span:last-child{border-right:0;}
+.kk-olcu i{font-style:normal;font-size:8.5px;letter-spacing:.1em;
+    color:var(--ink-3);font-family:var(--mono,ui-monospace,monospace);}
+.kk-olcu b{font-size:12.5px;font-weight:700;}
+.kk-olcu .kz b{color:var(--yesil,#0b7a3b);}
+.kk-olcu .kb b{color:var(--kirmizi,#b3261e);}
+.kk-ayak{display:flex;align-items:center;gap:8px;padding:6px 10px;
+    border-bottom:1px solid var(--line-1,var(--line-2));flex-wrap:wrap;}
+.kk-ayak:last-child{border-bottom:0;}
+/* ⚠️ KIRAN AYAK: kuponu bitiren ayak sol kenarından işaretlenir.
+   Kullanıcının sorduğu "niye tutmadı" sorusunun görsel cevabı bu. */
+.kk-ayak.kiran{background:var(--kirmizi-zemin,#fdf3f2);
+    box-shadow:inset 3px 0 0 var(--kirmizi,#b3261e);}
+.kk-im{width:15px;text-align:center;font-weight:800;font-size:12px;}
+.kk-im.kz{color:var(--yesil,#0b7a3b);}
+.kk-im.kb{color:var(--kirmizi,#b3261e);}
+.kk-im.ac,.kk-im.ip{color:var(--ink-3);}
+.kk-mac{flex:1 1 190px;font-size:12px;font-weight:600;}
+.kk-mac em{font-style:normal;margin-left:6px;padding:0 4px;font-size:10.5px;
+    font-family:var(--mono,ui-monospace,monospace);background:var(--line-2);
+    border-radius:2px;color:var(--ink-2);}
+.kk-pazar{flex:0 1 150px;font-size:11px;color:var(--ink-2);}
+.kk-oran{font-family:var(--mono,ui-monospace,monospace);font-size:12px;
+    font-weight:700;min-width:38px;text-align:right;}
+.kk-ajan{font-family:var(--mono,ui-monospace,monospace);font-size:9px;
+    letter-spacing:.07em;padding:1px 5px;background:var(--line-2);
+    border-radius:2px;color:var(--ink-2);}
+.kf-sc{font-style:normal;font-family:var(--mono,ui-monospace,monospace);
+    font-size:9.5px;letter-spacing:.03em;flex:0 0 auto;}
+.kf-sc.iyi{color:var(--yesil,#0b7a3b);}
+.kf-sc.kotu{color:var(--kirmizi,#b3261e);}
+.kf-sc.az,.kf-sc.yok{color:var(--ink-3);}
+.kk-gercek{padding:5px 12px;font-size:10px;letter-spacing:.05em;
+    font-family:var(--mono,ui-monospace,monospace);color:var(--ink-3);
+    border-top:1px solid var(--line-2);}
+.kk-gercek.oyn{color:var(--yesil,#0b7a3b);font-weight:700;}
 .kf{border:1px solid var(--line-2);border-radius:0;overflow:hidden;
     background:var(--panel);margin:0 0 2px;}
 /* ⚠️ BÜLTEN ŞERİDİ: iddaa'da lig adı koyu bantta beyaz yazar; kupon

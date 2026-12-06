@@ -45,6 +45,10 @@ def _sy(v, b: int = 2) -> str:
     return f"{float(v or 0):.{b}f}".replace(".", ",")
 
 
+def _tl2(v) -> str:
+    return "{:,.0f}".format(float(v or 0)).replace(",", ".") + " ₺"
+
+
 def _ipc(v, b: int = 1) -> str:
     """İşaretli yüzde, virgüllü."""
     return ("+" if float(v or 0) >= 0 else "−") + \
@@ -183,6 +187,137 @@ def olcum(sayfa_basligi):
         st.markdown("<div class='v2bos'>Henüz sonuçlanmış kupon yok.</div>",
                     unsafe_allow_html=True)
         return
+
+    # ══════════════════════════════════════════════════════════════
+    # HİPOTEZ ÖLÇÜMÜ — "oynasaydık tutar mıydı"
+    # ══════════════════════════════════════════════════════════════
+    # Kullanıcı (06.12.2026): "Ben oynasam da oynamasam da bu kuponu
+    # oynasaydık tutar mıydı tutmaz mıydı? Bunu ölçüp geleceğe veri
+    # taşımak için ajanlarda maç bazlı tuttuğumuzu kupon için yapacağız."
+    #
+    # ⚠️ İKİ SAYI AYRI DURUR. Defterde 1300+ kapanmış kupon var; elle
+    # "oynandı" işaretlenen bir elin parmağı kadar. Ölçümü işarete
+    # bağlamak kanıtı binden dörde düşürür; para hesabını hepsine yaymak
+    # ise hayalî muhasebe olur. Sol sütun ÖLÇÜM, sağ sütun MUHASEBE.
+    try:
+        import kupon_sinif as _KS2
+        import db as _d2
+        _c2 = _d2.connect()
+        try:
+            hk = _KS2.hipotez_karnesi(_c2)
+            nt = _KS2.neden_tutmadi(_c2)
+        finally:
+            _c2.close()
+        ileri_tarih = _KS2.ILERI_TARIH
+    except Exception as _e2:
+        hk, nt, ileri_tarih = None, None, ""
+
+
+    if hk and hk["hipotez"].get("n"):
+        H = hk["hipotez"]
+        I = hk.get("hipotez_ileri") or {}
+        P = hk["para"]
+        st.markdown("#### Oynasaydık tutar mıydı · hipotez ölçümü")
+        st.markdown(
+            "<div class='v2not'>Aşağıdaki sol blok <b>oynanmış olup "
+            "olmamasına bakmaz</b>: defterde kapanan her kupon, standart "
+            "100 ₺ bahisle oynanmış sayılıp ölçülür. Ajanlarda maç bazında "
+            "tutulan kaydın kupon karşılığı budur. Sağ blok yalnız elle "
+            "“oynandı” işaretlenenlerin gerçek parasıdır — ikisi "
+            "karıştırılmamalı.</div>", unsafe_allow_html=True)
+        kz = "ps" if H["roi"] >= 0 else "ng"
+        iz = "ps" if (I.get("roi") or 0) >= 0 else "ng"
+        pz = "ps" if P["roi"] >= 0 else "ng"
+        st.markdown(
+            "<table class='v2tbl'><thead><tr><th>ölçüm</th><th>kupon</th>"
+            "<th>isabet</th><th>başabaş</th><th>fark</th><th>z</th>"
+            "<th>ROI</th></tr></thead><tbody>"
+            "<tr><td><b>OYNANMASA DA ÖLÇÜLDÜ</b><br>"
+            "<span class='v2kck'>kapanan her kupon · 100 ₺ standart</span>"
+            "</td><td><b>" + str(H["n"]) + "</b></td><td>"
+            + _pc(H["isabet"]) + "</td><td>" + _pc(H["basabas"])
+            + "</td><td class='" + ("ps" if H["fark"] >= 0 else "ng") + "'>"
+            + f"{H['fark']*100:+.1f}".replace(".", ",") + "p</td><td>"
+            + f"{H['z']:+.2f}".replace(".", ",") + "</td><td class='" + kz
+            + "'>" + _ipc(H["roi"]) + "</td></tr>"
+            + ("<tr><td>— bunun ileri ölçümü<br><span class='v2kck'>"
+               + str(ileri_tarih) + " sonrası üretilenler</span></td><td>"
+               + str(I.get("n") or 0) + "</td><td>"
+               + _pc(I.get("isabet") or 0) + "</td><td>"
+               + _pc(I.get("basabas") or 0) + "</td><td class='"
+               + ("ps" if (I.get("fark") or 0) >= 0 else "ng") + "'>"
+               + f"{(I.get('fark') or 0)*100:+.1f}".replace(".", ",")
+               + "p</td><td>"
+               + f"{(I.get('z') or 0):+.2f}".replace(".", ",")
+               + "</td><td class='" + iz + "'>"
+               + _ipc(I.get("roi") or 0) + "</td></tr>" if I.get("n") else "")
+            + "<tr><td><b>GERÇEKTEN OYNANDI</b><br><span class='v2kck'>"
+            "elle işaretlenen · gerçek para</span></td><td>"
+            + str(P["n"]) + "</td><td colspan='4'>yatan "
+            + _tl2(P["yatan"]) + " · dönen " + _tl2(P["donen"])
+            + " · kâr " + _tl2(P["kar"]) + "</td><td class='" + pz + "'>"
+            + _ipc(P["roi"]) + "</td></tr>"
+            "</tbody></table>", unsafe_allow_html=True)
+
+    # ══════════════════════════════════════════════════════════════
+    # NİYE TUTMADI — tek kuponun notu hikâye, toplamı DERS
+    # ══════════════════════════════════════════════════════════════
+    if nt and nt.get("ayak"):
+        st.markdown("#### Niye tutmadı · kuponu bitiren ayaklar")
+        st.markdown(
+            "<div class='v2not'><b>Çarpan</b> = ölçülen isabet × ortalama "
+            "oran. Kupon beklenen getirisi ayak çarpanlarının çarpımı "
+            "olduğu için <b>1'in altındaki ayak kuponu matematiksel olarak "
+            "aşağı çeker</b> — isabeti %90 olsa bile. “öldürdüğü”, o ayağın "
+            "kaybettiği için kapanan kupon sayısıdır.<br>"
+            "⚠️ <b>n tekil bahistir, ayak değil.</b> Aynı bahis birçok "
+            "kuponda tekrar eder (defterde 4,6 kat); ayakla saymak kanıtı "
+            "kat kat şişirir ve kanıtlanmamış farkı güçlü gösterir."
+            "</div>", unsafe_allow_html=True)
+        gov = ("<table class='v2tbl'><thead><tr><th>ajan</th><th>pazar</th>"
+               "<th>n</th><th>tekrar</th><th>isabet</th><th>fiyatın imâsı"
+               "</th><th>z</th><th>çarpan</th><th>öldürdüğü</th></tr>"
+               "</thead><tbody>")
+        for x in nt["ayak"][:14]:
+            cs = "ps" if x["carpan"] >= 1.0 else "ng"
+            pz_, sc_ = x["market"], x["pick"]
+            gov += ("<tr><td>" + x["ajan"].split("_")[0] + "</td><td>"
+                    + pz_ + " · <b>" + sc_ + "</b></td><td>"
+                    + str(x["tekil_n"]) + ("" if x["yeterli"]
+                                           else " <i>az</i>")
+                    + "</td><td>" + _sy(x["tekrar"], 1) + "×</td><td>"
+                    + _pc(x["isabet"]) + "</td><td>" + _pc(x["ima"])
+                    + "</td><td class='" + ("ps" if x["z"] >= 0 else "ng")
+                    + "'>" + f"{x['z']:+.2f}".replace(".", ",")
+                    + "</td><td class='" + cs + "'><b>"
+                    + _sy(x["carpan"], 3) + "</b></td><td>"
+                    + str(x["oldurdu"]) + "</td></tr>")
+        st.markdown(gov + "</tbody></table>", unsafe_allow_html=True)
+
+        st.markdown("###### Pazar düzeyi — ajandan bağımsız")
+        gov = ("<table class='v2tbl'><thead><tr><th>pazar</th><th>n</th>"
+               "<th>isabet</th><th>fiyatın imâsı</th><th>z</th>"
+               "<th>çarpan</th><th>öldürdüğü</th></tr></thead><tbody>")
+        for x in nt["pazar"]:
+            cs = "ps" if x["carpan"] >= 1.0 else "ng"
+            gov += ("<tr><td>" + x["market"] + " · <b>" + x["pick"]
+                    + "</b></td><td>" + str(x["tekil_n"]) + "</td><td>"
+                    + _pc(x["isabet"]) + "</td><td>" + _pc(x["ima"])
+                    + "</td><td class='" + ("ps" if x["z"] >= 0 else "ng")
+                    + "'>" + f"{x['z']:+.2f}".replace(".", ",")
+                    + "</td><td class='" + cs + "'><b>"
+                    + _sy(x["carpan"], 3) + "</b></td><td>"
+                    + str(x["oldurdu"]) + "</td></tr>")
+        st.markdown(gov + "</tbody></table>", unsafe_allow_html=True)
+        kd = nt.get("kirik_dagilimi") or []
+        if kd:
+            st.markdown(
+                "<div class='v2not'>Kaybeden kuponlar kaç ayaktan gitti: "
+                + " · ".join(f"<b>{d['kirik']} ayak</b> {d['kupon']} kupon"
+                             for d in kd)
+                + ". Çoğunun tek ayaktan gitmesi “bir adım kalmış” demek "
+                "değil — çok ayaklı kuponun olağan davranışı budur."
+                "</div>", unsafe_allow_html=True)
 
     # ── 0 · KUPON DEFTERİ KARNESİ — ölçüm birimi KUPON
     # ⚠️ Kullanıcı (28.11.2026): "tek tek maçları merak etmiyorum artık;

@@ -416,6 +416,24 @@ def main():
     except Exception as e:
         print(f"[{_ts()}] PENCERE HATA: {e}", flush=True)
 
+    # 📓 KUPON GEÇMİŞİNİ DOLDUR — bir kez, kendiliğinden.
+    # Ayak sonucu (ferhan_kupon_ayak.sonuc) ve "niye tutmadı" notu
+    # (ferhan_kupon.sonuc_notu) sonradan eklendi; defterde kapanmış
+    # 1300+ kupon bu iki alan olmadan duruyor. Doldurmazsak ölçüm
+    # yalnız bugünden sonrasını görür — oysa kanıtın çoğu geçmişte.
+    # ⚠️ Yalnız EKSİK olanı yazar, var olanı ezmez; ikinci açılışta
+    # işi kalmaz ve anında döner.
+    try:
+        import ferhan_kupon as _fk
+        _gd = _fk.geriye_doldur()
+        if _gd.get("ayak") or _gd.get("not"):
+            print(f"[{_ts()}] 📓 kupon geçmişi dolduruldu: "
+                  f"{_gd['ayak']} ayak sonucu · {_gd['not']} sonuç notu",
+                  flush=True)
+    except Exception as e:
+        print(f"[{_ts()}] GERİYE DOLDURMA HATA: {type(e).__name__}: {e}",
+              flush=True)
+
     # 🗓 ERA-4 — bir kez, kendiliğinden. Üretime elle müdahale edilmediği için
     # geçiş buradan yapılır: era_no < 4 ise kurulur, sonraki açılışlarda atlanır.
     #
