@@ -28,15 +28,33 @@ O tablo üretici ile karıştırılmıştı: az riskli sınıfın tamamına yak�
 emekli NORMAL üretmişti, yani sınıfın karnesi aslında o üreticinin
 karnesiydi. SAĞLAM aynı sınıfta üretmeye başlayınca ayrıştı —
 
-  AZ RİSKLİ (<1,50), 2 AYAK, aynı şekil aynı bant:
+  AZ RİSKLİ (<1,50), 2 AYAK, aynı şekil aynı bant — KUPON düzeyi:
     NORMAL   n=129   isabet %78,3   başabaş %79,1    −0,8p   z=−0,22
     SAĞLAM   n= 87   isabet %37,9   başabaş %74,3   −36,4p   z=−6,99
-    iki üretici arası fark 40,4 puan · z=+6,00
 
-Aynı oran bandı, aynı ayak sayısı, 40 puan fark. Demek ki kuponu
-belirleyen ne risk sınıfı ne şekil: AYAK SEÇİMİ. Oran bandı bir sonuçtur,
-sebep değil; "1,35'lik kupon" diye bir kategori yok — 1,35'lik tek bahis
-ile iki ucuz ayağın çarpımı bambaşka iki bahistir.
+⚠️ AMA KUPON DÜZEYİ FARKI ŞİŞİK — üç sebeple, ve hepsi ölçülmeli:
+  1. İki ayak ÇARPILIYOR: ayak farkı karesine çıkıyor.
+  2. NORMAL aynı bahsi ortalama 3,0 kuponda kullanmış (SAĞLAM 1,1).
+     Paylaşılan ayak kuponları POZİTİF korele eder: bir ayak tutunca
+     onu taşıyan bütün kuponlar birlikte tutar. NORMAL'in gözlenen
+     %78,3'ü, ayak oranlarının çarpımının (%67,9) ÜSTÜNDE — fark tam
+     da bu korelasyon.
+  3. SAĞLAM'ın günleri kümelenmiş: 28.11 tek başına 22 kupon · %13,6.
+
+AYAK DÜZEYİNDE, TEKİL BAHİS ÜZERİNDEN (dürüst kıyas):
+    NORMAL   n=119   isabet %82,4   (%95: 75,5–89,2)
+    SAĞLAM   n= 75   isabet %66,7   (%95: 56,0–77,3)
+~15,7 puan fark; aralıklar neredeyse değiyor.
+
+SAĞLAM en kötü günü (28.11) ÇIKARILINCA da ayakta kalıyor:
+    n=65  isabet %46,2  başabaş %72,6  −26,5p  z=−4,28
+(Tek güne/haftaya yaslanan sonuç yok sayılmalı — bu projede geri test
+tam o yüzden kırılmıştı.)
+
+Sonuç: kuponu belirleyen ne risk sınıfı ne şekil — AYAK SEÇİMİ. Oran
+bandı bir SONUÇ, sebep değil; "1,35'lik kupon" diye tek bir kategori
+yok: 1,35'lik tek bahis ile iki ucuz ayağın çarpımı bambaşka iki
+bahistir.
 
 Ölçüm birimi bu yüzden ÜRETİCİ ve AYAK olmalı (bkz. uretici_ligi ve
 neden_tutmadi); sınıf yalnız etiket.
