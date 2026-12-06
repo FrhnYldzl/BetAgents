@@ -23,9 +23,23 @@ Kullanıcı (28.11.2026):
     orta 1,50-2,20    555   %35,9    %57,5   −21,6p   −%38,4
     riskli >2,20       55   %27,3    %34,7    −7,4p   −%14,6
 
-RİSK SINIFI ŞEKİLDEN DAHA BELİRLEYİCİ. Az riskli kuponlar kaç ayaklı
-olursa olsun başabaşa yakın (1 ayak −%2,0 · 2 ayak −%1,4 · 3 ayak −%1,6);
-orta bant hangi şekilde olursa olsun felaket (−%36…−%44).
+⚠️ YUKARIDAKİ "RİSK SINIFI BELİRLEYİCİ" HÜKMÜ ÇÜRÜDÜ (06.12.2026).
+O tablo üretici ile karıştırılmıştı: az riskli sınıfın tamamına yakınını
+emekli NORMAL üretmişti, yani sınıfın karnesi aslında o üreticinin
+karnesiydi. SAĞLAM aynı sınıfta üretmeye başlayınca ayrıştı —
+
+  AZ RİSKLİ (<1,50), 2 AYAK, aynı şekil aynı bant:
+    NORMAL   n=129   isabet %78,3   başabaş %79,1    −0,8p   z=−0,22
+    SAĞLAM   n= 87   isabet %37,9   başabaş %74,3   −36,4p   z=−6,99
+    iki üretici arası fark 40,4 puan · z=+6,00
+
+Aynı oran bandı, aynı ayak sayısı, 40 puan fark. Demek ki kuponu
+belirleyen ne risk sınıfı ne şekil: AYAK SEÇİMİ. Oran bandı bir sonuçtur,
+sebep değil; "1,35'lik kupon" diye bir kategori yok — 1,35'lik tek bahis
+ile iki ucuz ayağın çarpımı bambaşka iki bahistir.
+
+Ölçüm birimi bu yüzden ÜRETİCİ ve AYAK olmalı (bkz. uretici_ligi ve
+neden_tutmadi); sınıf yalnız etiket.
 ⚠️ ÖLÇÜM BİRİMİ SUNULAN KUPON. Ajanlar ve tek tek maçlar ALTYAPI;
 ölçülen şey kullanıcıya sunulan listenin kendisi — işleme bir adım kala
 üretilen çıktı. Bir ajanın karnesi iyi olsa da sunulan kupon kötüyse
