@@ -744,6 +744,17 @@ table.v2,table.v2 td,table.v2 .ag,.v2mb,.vd,.pick,.pick *,
 .v2yan-alt b.uyari{color:#f0907e!important;}
 
 /* ── KART ──────────────────────────────────────────────── */
+/* ── BÖLÜM AYRACI: KUPON · MODEL · VERİ · AJAN ──────────────────
+   Analiz sayfası dört ayrı soruyu inceliyor; hangisinin nerede
+   başladığı görünmezse sayfa tek bir uzun tablo yığınına dönüyor.
+   ⚠️ Etiketler BÜYÜK HARFLE elle yazılı, CSS text-transform YOK:
+   Türkçe'de "veri" → "VERI" olur, noktalı i büyük harfte İ olmalı. */
+.v2bolum{display:flex;align-items:baseline;gap:10px;
+    margin:var(--s5) 0 var(--s2);padding:0 0 5px;
+    border-bottom:2px solid var(--marka-bar,#008641);}
+.v2bolum-ad{font-family:var(--mono,ui-monospace,monospace);font-size:12px;
+    font-weight:800;letter-spacing:.16em;color:var(--marka-bar,#008641);}
+.v2bolum-alt{font-size:12px;color:var(--ink-3);}
 .v2card{background:var(--panel);border:1px solid var(--line);
   border-radius:var(--r);margin-bottom:var(--s4);
   box-shadow:0 1px 2px rgba(13,22,32,.04);}
@@ -5713,10 +5724,13 @@ SAYFA_TANIM = [
         # Eski İnceleme · Çakışma · Kasa ve Getiri · OPUS 5 sayfalarının
         # yerine TEK sayfa — kullanıcı: "ajan ve kupon düzeyinde, proje
         # endeksli". Ajan karnesi AYAK değil TEKİL BAHİS sayar.
-        ("Proje · Ölçüm",
+        # ⚠️ ADI "ÖLÇÜM" DEĞİL "ANALİZ" (kullanıcı 06.12.2026): sayfa
+        # tek bir sayı ölçmüyor — kuponu, modeli, veriyi ve ajanı ayrı
+        # ayrı inceliyor. "Ölçüm" adı sayfayı tek tabloya indirgiyordu.
+        ("Proje · Analiz",
          _toto_sayfa("olcum", "proje_olcum", _PROJE_DIZIN, "Proje"),
-         ":material/query_stats:", "proje-olcum",
-         "Kupon hedefe oturuyor mu, hangi ajan taşıyor?"),
+         ":material/query_stats:", "proje-analiz",
+         "Kupon · model · veri · ajan — hangisi taşıyor, hangisi kırıyor?"),
         ("Proje · Parametreler",
          _toto_sayfa("parametreler", "proje_panel", _PROJE_DIZIN, "Proje"),
          ":material/tune:", "proje-param",

@@ -350,55 +350,15 @@ def kupon_defteri(sayfa_basligi):
                     "</h3>", unsafe_allow_html=True)
         _fisler(gecmis[:10], False)
 
-    # ══════════════════════════════════════════════════════════════
-    # SONUÇLANANLAR · KUPON KARTI — "oynasaydık tutar mıydı"
-    # ══════════════════════════════════════════════════════════════
-    # Kullanıcı (06.12.2026): "Ben oynasam da oynamasam da bu kuponu
-    # oynasaydık tutar mıydı tutmaz mıydı? ... Kuponları da ajanlardaki
-    # karta benzer ama biraz daha detaylı tutacağız ... sonrasında niye
-    # tutmadı gerekçesi de olmalı."
-    #
-    # ⚠️ KART AJAN KARTINDAN DAHA DETAYLI OLMAK ZORUNDA: ayak sonucu,
-    # kuponu BİTİREN ayak ve her ayağın yanında o ajanın o pazardaki
-    # ÖLÇÜLEN sicili. Model "bu ayak %90" diyor; sicil o ajanın aynı
-    # pazarda gerçekte ne yaptığını söylüyor. Kartın değeri o farkta.
-    st.markdown("<h3 style='margin:var(--s5) 0 var(--s2);'>Sonuçlananlar "
-                "<span style='font-weight:400;opacity:.6;font-size:13px;'>"
-                "· oynasaydık ne olurdu</span></h3>",
-                unsafe_allow_html=True)
+    # ⚠️ SONUÇLANAN KUPONLAR BU SAYFADA DEĞİL — Proje · Analiz'de.
+    # Kullanıcı (06.12.2026): "sonuçlananları sol panele ölçüme al".
+    # Defter KARAR sayfası: hangi kuponu oynayacağım, hangisini oynadım.
+    # Sonuçlanmışın kartı ise ANALİZ işi; ikisini aynı sayfaya koymak
+    # karar anını geçmiş muhasebesiyle karıştırıyordu.
     st.markdown(
-        "<div class='sb' style='margin-bottom:var(--s3);'>Buradaki sayılar "
-        "<b>hipotez</b>: kupon oynanmış olsun ya da olmasın, standart "
-        "100 ₺ ile oynanmış sayılıp sonucu hesaplanıyor. Ajanlarda maç "
-        "bazında tuttuğumuz kaydın kupon karşılığı bu. Gerçek para yalnız "
-        "“oynandı” işaretli kuponlarda geçerli ve kartın altında ayrıca "
-        "yazıyor.</div>", unsafe_allow_html=True)
-    try:
-        import db as _d3
-        _c3 = _d3.connect()
-        try:
-            _sonuclu = _c3.execute(
-                "SELECT kupon_id FROM ferhan_kupon "
-                "WHERE durum IN ('kazandi','kaybetti') "
-                "ORDER BY sonuc_ts DESC, uretim_ts DESC LIMIT 8").fetchall()
-            # Sicil BİR KEZ hesaplanır, her karta aynı sözlük verilir:
-            # kart başına yeniden sorgulamak aynı taramayı 8 kez yapardı.
-            _sicil = FK._ayak_sicili(_c3)
-            _kartlar = [FK.kupon_karti(r[0], conn=_c3, sicil=_sicil)
-                        for r in _sonuclu]
-        finally:
-            _c3.close()
-    except Exception as _e3:
-        _kartlar = []
-        st.markdown(f"<div class='v2bos'>Kartlar okunamadı: "
-                    f"{type(_e3).__name__}: {_e3}</div>",
-                    unsafe_allow_html=True)
-    if _kartlar:
-        for _kk in _kartlar:
-            st.markdown(KF.kart(_kk), unsafe_allow_html=True)
-    elif not _kartlar:
-        st.markdown("<div class='v2bos'>Henüz sonuçlanmış kupon yok.</div>",
-                    unsafe_allow_html=True)
+        "<div class='sb' style='margin:var(--s5) 0 var(--s2);'>Sonuçlanan "
+        "kuponların kartları — kazanan · kaybeden · bekleyen — "
+        "<b>Proje · Analiz</b> sayfasında.</div>", unsafe_allow_html=True)
 
 
 # ──────────────────────────────────────────────────────────────────

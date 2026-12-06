@@ -350,7 +350,7 @@ def _sonuc_notu(conn, kid: str, durum: str, oran, bahis, donen) -> str:
     for ev, dep, mkt, pick, o, ajan, st in r:
         ad = (f"{str(ev or '')[:16]}–{str(dep or '')[:14]} "
               f"{mkt}/{pick} @{float(o or 0):.2f} "
-              f"[{str(ajan or '?').split('_')[0]}]")
+              f"[{str(ajan or '?').rsplit('_', 1)[0]}]")
         (kaybeden if st == "lost" else kazanan).append(ad)
     sat = [f"SONUÇ: {durum.upper()} · {tip} · oran "
            f"{float(oran or 0):.2f} · söylenen şans %{sans*100:.1f}"]
@@ -812,10 +812,18 @@ def geriye_doldur(conn=None) -> dict:
                          ((st or "open"), simdi, kid, sira))
         conn.commit()
         # 2) Sonuç notlarını yaz — notu olmayan kapanmış kuponlar.
+        # ⚠️ BELİRSİZ AJAN ETİKETİ OLAN NOTLAR DA YENİLENİR. Not ilk
+        # yazıldığında ajan adı `split("_")[0]` ile kısaltılıyordu;
+        # KUPON_MASTER_V1 · KUPON_IKIZ_V1 · KUPON_GENIS_V1 üçü birden
+        # "[KUPON]" oluyordu. İkiz, Master'ın KONTROL ikizi olduğu için
+        # ikisini aynı göstermek kontrol deneyini okunamaz kılıyordu.
+        # Bu süzgeç kendi kendini tüketir: bir geçişten sonra eşleşme
+        # kalmaz. (Adı tam "KUPON" olan bir ajan yok.)
         K = conn.execute(
             "SELECT kupon_id, durum, oran, COALESCE(bahis,?), donen "
             "FROM ferhan_kupon WHERE durum IN ('kazandi','kaybetti','iptal') "
-            "AND (sonuc_notu IS NULL OR sonuc_notu = '')",
+            "AND (sonuc_notu IS NULL OR sonuc_notu = '' "
+            "     OR sonuc_notu LIKE '%[KUPON]%')",
             (BAHIS,)).fetchall()
         for kid, durum, oran, bahis, donen in K:
             b = float(bahis or BAHIS)

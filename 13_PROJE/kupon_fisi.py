@@ -223,7 +223,7 @@ def fis(k: dict, bahis: float = 100.0) -> str:
             " <span>–</span> " + _kacir(a.get("dep")) + rozet + "</div>"
             "<div class='kf-alt'><span class='kf-pz'>" + _kacir(pz) +
             "<i class='kf-ajan' title='bu ayağı öneren ajan'>" +
-            _kacir(str(a.get("ajan") or "?").split("_")[0]) + "</i>"
+            _kacir(str(a.get("ajan") or "?").rsplit("_", 1)[0]) + "</i>"
             "</span><span class='kf-sc'>" + _kacir(sc) +
             "</span><span class='kf-or'>" + _n(a.get("oran")) + "</span>"
             "</div></div>")
@@ -413,7 +413,7 @@ def kart(kk: dict) -> str:
         p.append("<span class='kk-oran'>" + _n(a.get("oran") or 0, 2) +
                  "</span>")
         p.append("<span class='kk-ajan'>" +
-                 _kacir(str(a.get("ajan") or "?").split("_")[0]) + "</span>")
+                 _kacir(str(a.get("ajan") or "?").rsplit("_", 1)[0]) + "</span>")
         p.append(_carpan_rozeti(a.get("sicil") or {}))
         p.append("</div>")
     p.append("</div>")
@@ -426,8 +426,13 @@ def kart(kk: dict) -> str:
                   "önce</summary><pre>" + _kacir(J["once"]) +
                   "</pre></details>")
     if J.get("sonra"):
-        jp.append("<details class='kf-jr son' open><summary>niye tutmadı · "
-                  "oyundan sonra</summary><pre>" + _kacir(J["sonra"]) +
+        # ⚠️ BAŞLIK SONUCA GÖRE. Kazanan kuponun notuna "niye tutmadı"
+        # yazmak, notun kendisi "tüm ayaklar tuttu" derken okuyanı
+        # şaşırtıyordu. Kaybedende soru "niye tutmadı", kazanan ve
+        # iptalde "ne oldu".
+        _b = ("niye tutmadı" if durum == "kaybetti" else "ne oldu")
+        jp.append("<details class='kf-jr son' open><summary>" + _b +
+                  " · oyundan sonra</summary><pre>" + _kacir(J["sonra"]) +
                   "</pre></details>")
     if jp:
         p.append("<div class='kf-jr-sar'>" + "".join(jp) + "</div>")

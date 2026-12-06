@@ -45,6 +45,23 @@ def _sy(v, b: int = 2) -> str:
     return f"{float(v or 0):.{b}f}".replace(".", ",")
 
 
+def _bolum(ad: str, alt: str) -> str:
+    """Sayfa bölüm ayracı — KUPON · MODEL · VERİ · AJAN.
+
+    ⚠️ Kullanıcı (06.12.2026): "ölçümün adı bence analiz kupon vs. olur,
+    model ve data agent bazında". Sayfa tek bir sayı ölçmüyor; dört ayrı
+    soruyu ayrı ayrı inceliyor ve hangisinin hangisi olduğu belli olmalı:
+      KUPON — sunulan ürün tuttu mu
+      MODEL — söylediği şans doğru muydu
+      VERİ  — kanıt gerçekte ne kadar sağlam
+      AJAN  — hangi ayak taşıyor, hangisi kırıyor
+    ⚠️ Etiketler BÜYÜK HARFLE elle yazılı; CSS text-transform Türkçe'de
+    bozuyor ("veri" → "VERI", noktalı i büyük harfte İ olmalı).
+    """
+    return ("<div class='v2bolum'><span class='v2bolum-ad'>" + ad +
+            "</span><span class='v2bolum-alt'>" + alt + "</span></div>")
+
+
 def _tl2(v) -> str:
     return "{:,.0f}".format(float(v or 0)).replace(",", ".") + " ₺"
 
@@ -148,6 +165,44 @@ def yogunlasma(c, en_cok: int = 8) -> list[dict]:
 
 
 # ── sayfa ─────────────────────────────────────────────────────────
+def veri_karnesi(c) -> dict:
+    """KANIT NE KADAR SAĞLAM — sayının kendisi değil, dayandığı veri.
+
+    ⚠️ Bu bölüm bugün (06.12.2026) bir hatadan doğdu: ölçüm ayak sayınca
+    kanıt 4,6 kat şişti ve kanıtlanmamış bir fark z=−3,8 diye raporlandı.
+    Şişmeyi sayfada GÖRÜNÜR tutmazsak aynı hata sessizce tekrar eder.
+    Üç şey kanıtı olduğundan güçlü gösterir:
+      · aynı BAHSİN birçok kuponda tekrarı (gözlem bağımsız değil),
+      · aynı GÜNE yığılma (bir kötü gün bütün kuponları birden vurur),
+      · eksik alan (kickoff · lig) — süzgeçler sessizce yanlış çalışır.
+    """
+    r = c.execute(
+        "SELECT COUNT(*), COUNT(DISTINCT bet_id), "
+        "       COUNT(DISTINCT kupon_id), "
+        "       SUM(CASE WHEN kickoff IS NULL OR kickoff = '' THEN 1 ELSE 0 END), "
+        "       COUNT(DISTINCT date(kickoff)), "
+        "       SUM(CASE WHEN sonuc IS NULL THEN 1 ELSE 0 END) "
+        "FROM ferhan_kupon_ayak").fetchone()
+    ayak, tekil, kupon, kosuz, gun, donmamis = [int(x or 0) for x in r]
+    kapali = c.execute(
+        "SELECT COUNT(*) FROM ferhan_kupon_ayak a "
+        "JOIN ferhan_kupon k ON k.kupon_id = a.kupon_id "
+        "WHERE k.durum IN ('kazandi','kaybetti','iptal') "
+        "AND a.sonuc IS NULL").fetchone()[0]
+    lig = c.execute(
+        "SELECT SUM(CASE WHEN b.league IS NULL OR b.league IN ('','ALL') "
+        "            THEN 1 ELSE 0 END), COUNT(*) "
+        "FROM ferhan_kupon_ayak a "
+        "JOIN paper_bets b ON CAST(b.bet_id AS TEXT) = a.bet_id").fetchone()
+    ligsiz, ligtop = int((lig[0] or 0)), int((lig[1] or 0))
+    return {"ayak": ayak, "tekil": tekil, "kupon": kupon,
+            "tekrar": (ayak / tekil) if tekil else 0.0,
+            "kupon_bahis": (kupon / tekil) if tekil else 0.0,
+            "gun": gun, "kickoffsuz": kosuz,
+            "donmamis": int(donmamis or 0), "kapali_eksik": int(kapali or 0),
+            "ligsiz_oran": (ligsiz / ligtop) if ligtop else 0.0}
+
+
 def olcum(sayfa_basligi):
     try:
         import db
@@ -175,8 +230,8 @@ def olcum(sayfa_basligi):
     tp = (tk / tn) if tn else 0.0
     troi = (sum(x["roi"] * x["n"] for x in sekil) / tn) if tn else 0.0
     sayfa_basligi(
-        "Proje · Ölçüm",
-        "Kupon hedefe oturuyor mu, hangi ajan taşıyor — proje endeksli.",
+        "Proje · Analiz",
+        "Kupon · model · veri · ajan düzeyinde analiz — proje endeksli.",
         [{"ad": "Sonuçlanmış kupon", "deger": str(tn)},
          {"ad": "Ölçülen p", "deger": _pc(tp),
           "cls": "ps" if tp >= PV.PLAN_P else "ng"},
@@ -187,6 +242,9 @@ def olcum(sayfa_basligi):
         st.markdown("<div class='v2bos'>Henüz sonuçlanmış kupon yok.</div>",
                     unsafe_allow_html=True)
         return
+
+    st.markdown(_bolum("KUPON", "sunulan ürün tuttu mu — oynansa da "
+                                "oynanmasa da"), unsafe_allow_html=True)
 
     # ══════════════════════════════════════════════════════════════
     # HİPOTEZ ÖLÇÜMÜ — "oynasaydık tutar mıydı"
@@ -260,6 +318,87 @@ def olcum(sayfa_basligi):
             "</tbody></table>", unsafe_allow_html=True)
 
     # ══════════════════════════════════════════════════════════════
+    # KUPONLAR · KAZANAN · KAYBEDEN · BEKLEYEN  (iddaa düzeni)
+    # ══════════════════════════════════════════════════════════════
+    # Kullanıcı (06.12.2026): "sonuçlananları Kazanan Kaybeden Bekleyen
+    # olarak tutmalısın iddaa gibi; oradaki sistemi buraya taşımaya ve
+    # ÖLÇÜLEBİLİR hale getirmeye çalışıyorum."
+    #
+    # ⚠️ iddaa'nın "Kuponlarım"ı bu üç sekmedir; fark şu: orada yalnız
+    # OYNADIĞIN kupon listelenir, burada SUNULAN her kupon listelenir.
+    # Oynanmamış kupon da kazanır ya da kaybeder — ölçüm o yüzden
+    # oynamaya bağlı değil. "Bekleyen" sekmesi iddaa'daki gibi hâlâ
+    # koşan kuponu gösterir; ayakların hangisi şimdiden tutmuş/kaçmış
+    # kartta görünür.
+    st.markdown("#### Kuponlar · kazanan · kaybeden · bekleyen")
+    try:
+        import db as _d3
+        import ferhan_kupon as _FK3
+        import kupon_fisi as _KF3
+        _c3 = _d3.connect()
+        try:
+            _say = {d: n for d, n in _c3.execute(
+                "SELECT durum, COUNT(*) FROM ferhan_kupon "
+                "GROUP BY durum").fetchall()}
+            # Sicil BİR KEZ hesaplanır; kart başına sorgulamak aynı
+            # taramayı onlarca kez tekrarlardı.
+            _sicil = _FK3._ayak_sicili(_c3)
+            _grup = {}
+            for _ad, _durum, _sira in (
+                    ("kazanan", "kazandi", "sonuc_ts DESC"),
+                    ("kaybeden", "kaybetti", "sonuc_ts DESC"),
+                    ("bekleyen", "acik", "uretim_ts DESC")):
+                _ids = _c3.execute(
+                    "SELECT kupon_id FROM ferhan_kupon WHERE durum = ? "
+                    "ORDER BY " + _sira + ", uretim_ts DESC LIMIT 8",
+                    (_durum,)).fetchall()
+                _grup[_ad] = [_FK3.kupon_karti(r[0], conn=_c3, sicil=_sicil)
+                              for r in _ids]
+        finally:
+            _c3.close()
+    except Exception as _e3:
+        _grup, _say = None, {}
+        st.markdown(f"<div class='v2bos'>Kuponlar okunamadı: "
+                    f"{type(_e3).__name__}: {_e3}</div>",
+                    unsafe_allow_html=True)
+    if _grup:
+        st.markdown(_KF3.CSS, unsafe_allow_html=True)
+        st.markdown(
+            "<div class='v2not'>iddaa'daki “Kuponlarım” düzeni, tek farkla: "
+            "orada yalnız <b>oynadığın</b> kupon listelenir, burada "
+            "<b>sunulan her kupon</b>. Oynanmamış kupon da kazanır ya da "
+            "kaybeder — sayılar standart 100 ₺ ile hesaplanan "
+            "<b>hipotez</b>, gerçek para kartın altında ayrıca yazıyor."
+            "</div>", unsafe_allow_html=True)
+        _kz = int(_say.get("kazandi", 0))
+        _kb = int(_say.get("kaybetti", 0))
+        _ac = int(_say.get("acik", 0))
+        _ip = int(_say.get("iptal", 0))
+        _etiket = [f"Kazanan · {_kz}", f"Kaybeden · {_kb}",
+                   f"Bekleyen · {_ac}"]
+        _sek = st.tabs(_etiket)
+        for _t, _ad in zip(_sek, ("kazanan", "kaybeden", "bekleyen")):
+            with _t:
+                _L = _grup.get(_ad) or []
+                if not _L:
+                    st.markdown(f"<div class='v2bos'>Bu durumda kupon yok."
+                                f"</div>", unsafe_allow_html=True)
+                    continue
+                st.markdown(
+                    f"<div class='sb' style='margin:0 0 var(--s2);'>"
+                    f"son {len(_L)} kupon gösteriliyor</div>",
+                    unsafe_allow_html=True)
+                for _kk in _L:
+                    st.markdown(_KF3.kart(_kk), unsafe_allow_html=True)
+        if _ip:
+            st.markdown(f"<div class='sb'>Ayrıca {_ip} iptal kupon var "
+                        f"(ayakları void; bahis geri döndüğü için karneye "
+                        f"girmez).</div>", unsafe_allow_html=True)
+
+    st.markdown(_bolum("MODEL", "söylediği şans doğru muydu — ve "
+                                "kuponu ne bitirdi"), unsafe_allow_html=True)
+
+    # ══════════════════════════════════════════════════════════════
     # NİYE TUTMADI — tek kuponun notu hikâye, toplamı DERS
     # ══════════════════════════════════════════════════════════════
     if nt and nt.get("ayak"):
@@ -281,7 +420,7 @@ def olcum(sayfa_basligi):
         for x in nt["ayak"][:14]:
             cs = "ps" if x["carpan"] >= 1.0 else "ng"
             pz_, sc_ = x["market"], x["pick"]
-            gov += ("<tr><td>" + x["ajan"].split("_")[0] + "</td><td>"
+            gov += ("<tr><td>" + x["ajan"].rsplit("_", 1)[0] + "</td><td>"
                     + pz_ + " · <b>" + sc_ + "</b></td><td>"
                     + str(x["tekil_n"]) + ("" if x["yeterli"]
                                            else " <i>az</i>")
@@ -461,6 +600,65 @@ def olcum(sayfa_basligi):
         "isabetin ve oranın AYNI ANDA o seviyeye çıkması gerekir; yüksek "
         "isabet düşük oranla gelirse hedefi döndürmez.</div></div></div>",
         unsafe_allow_html=True)
+
+    st.markdown(_bolum("VERİ", "kanıt gerçekte ne kadar sağlam"),
+                unsafe_allow_html=True)
+    try:
+        import db as _d4
+        _c4 = _d4.connect()
+        try:
+            vk = veri_karnesi(_c4)
+        finally:
+            _c4.close()
+    except Exception:
+        vk = None
+    if vk:
+        def _sat(ad, deger, aciklama, kotu=False):
+            return ("<tr><td>" + ad + "</td><td class='"
+                    + ("ng" if kotu else "") + "'><b>" + deger
+                    + "</b></td><td style='opacity:.7;'>" + aciklama
+                    + "</td></tr>")
+        gov = ("<table class='v2tbl'><thead><tr><th>ölçü</th><th>değer</th>"
+               "<th>ne demek</th></tr></thead><tbody>")
+        gov += _sat("Kupon ayağı", str(vk["ayak"]),
+                    "defterdeki toplam ayak satırı")
+        gov += _sat("TEKİL bahis", str(vk["tekil"]),
+                    "bağımsız gözlem sayısı — kanıt BUDUR")
+        gov += _sat("Tekrar katı", _sy(vk["tekrar"], 1) + "×",
+                    "aynı bahis ortalama kaç ayağa girmiş; ayakla saymak "
+                    "kanıtı bu kat kadar şişirir",
+                    kotu=vk["tekrar"] >= 3.0)
+        gov += _sat("Kupon / tekil bahis", _sy(vk["kupon_bahis"], 1) + "×",
+                    "kuponlar ne kadar ortak ayak paylaşıyor; yüksekse "
+                    "kuponlar birbirinden bağımsız değildir",
+                    kotu=vk["kupon_bahis"] >= 2.0)
+        gov += _sat("Farklı maç günü", str(vk["gun"]),
+                    "kanıt kaç güne yayılmış; az günse tek kötü gün "
+                    "bütün karneyi taşır")
+        gov += _sat("Sonucu donmamış ayak", str(vk["kapali_eksik"]),
+                    "kapanmış kuponda sonucu yazılmamış ayak — 0 olmalı",
+                    kotu=vk["kapali_eksik"] > 0)
+        gov += _sat("Kickoff'u boş ayak", str(vk["kickoffsuz"]),
+                    "saati bilinmeyen ayak; 'maçı başladı mı' süzgeci "
+                    "bunları oynanamaz sayar",
+                    kotu=vk["kickoffsuz"] > 0)
+        gov += _sat("Lig kodu eksik", _pc(vk["ligsiz_oran"], 0),
+                    "ligi boş ya da 'ALL' olan ayak oranı; lig bazlı "
+                    "her süzgeç bu oranda kör",
+                    kotu=vk["ligsiz_oran"] >= 0.30)
+        st.markdown(
+            "<div class='v2card'><div class='v2head'><h2>Kanıtın sağlamlığı"
+            "</h2><div class='hint'>sayı değil, sayının dayandığı veri</div>"
+            "</div><div class='v2body'>" + gov + "</tbody></table>"
+            "<div class='dq' style='margin-top:var(--s3);'>"
+            "<b>Neden burada:</b> 06.12.2026'da ölçüm ayak sayıyordu; aynı "
+            "bahis birçok kuponda tekrar ettiği için kanıt " 
+            + _sy(vk["tekrar"], 1) + " kat şişmiş, kanıtlanmamış bir fark "
+            "güçlü gibi raporlanmıştı. Şişme görünür durursa hata sessizce "
+            "tekrar edemez.</div></div></div>", unsafe_allow_html=True)
+
+    st.markdown(_bolum("AJAN", "hangi ayak taşıyor, hangisi kırıyor"),
+                unsafe_allow_html=True)
 
     # ── 3 · AJAN DÜZEYİ
     gov = ("<table class='v2tbl'><thead><tr><th>ajan</th><th>ayak</th>"
