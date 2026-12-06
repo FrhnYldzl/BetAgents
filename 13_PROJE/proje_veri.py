@@ -52,9 +52,32 @@ RISK_TAVANI = 1.50
 
 GUVENLIK_PAYI = 1.15
 BANKROLL_KATSAYI = 10
-BASLANGIC_SERMAYE = 3000
-YEDEK_SERMAYE = 6000
+BASLANGIC_SERMAYE = 5000      # kullanıcı kararı 28.11.2026
+YEDEK_SERMAYE = 0
 VERGI_ORANI = 0.20
+
+# ── PARA PLANI ──────────────────────────────────────────────────────
+KUPON_AY = 120                # üretim kapasitesi (ölçülen hıza yakın)
+
+# ⚠️ PAY (STAKE) KÖTÜ SENARYOYA GÖRE SEÇİLDİ, iyimsere göre değil.
+# 5.000 ₺ ve yılda 1.440 kupon için yıl sonu:
+#     pay  25 ₺ (%0,5)  kötü 2.840 · merkez 4.805 · iyi  6.764
+#     pay  50 ₺ (%1,0)  kötü   680 · merkez 4.610 · iyi  8.528
+#     pay  75 ₺ (%1,5)  kötü −1.480 → KASA BİTER
+#     pay 100 ₺ (%2,0)  kötü −3.640 → KASA BİTER
+# Kötü senaryoyu (yield −%6,0, ölçülen aralığın alt ucu) yıl sonuna
+# taşıyan en büyük pay 55 ₺. 50 ₺ seçildi: yuvarlak ve bir miktar pay
+# bırakıyor. Kasa büyürse pay da ölçülen yield'le birlikte büyür —
+# önce büyütüp sonra ölçmek, ilk planın hatasının tekrarı olurdu.
+STAKE = 50
+STAKE_ORAN = STAKE / BASLANGIC_SERMAYE                   # %1,0
+
+# Tek kuponun getiri dalgalanması (1 TL bahis başına standart sapma).
+# Yol tahminlerinin yanına yazılır: ortalama bir şey söyler, dalgalanma
+# başka bir şey. ±1sd ≈ 1.028 ₺/yıl (50 ₺ payda).
+TEK_KUPON_SD = math.sqrt(
+    PLAN_P * (PLAN_ORAN - 1) ** 2 + (1 - PLAN_P) * 1.0 - PLAN_YIELD ** 2
+) if True else 0.0
 
 # ⚠️ KILL-SWITCH EŞİKLERİ YENİDEN TÜRETİLDİ.
 # Eski eşikler (%75 / %70) p=0,90 varsayımına göre konmuştu. Ölçülen
@@ -165,6 +188,38 @@ KURALLAR = [
     ("Kill-switch", f"K-S2: son {KS2_PENCERE} kuponda p < "
      f"%{KS2_ESIK*100:.0f} → DUR, yeniden kalibre et."),
 ]
+
+
+def para_plani(baslangic: float = None, stake: float = None,
+               kupon_ay: int = None) -> list[dict]:
+    """5.000 ₺ ile başlayınca nereye gidiyor? ÜÇ YOL.
+
+    ⚠️ TEK SAYI VERİLMİYOR, bilerek. Ölçülen yield −%0,54 ve %95
+    aralığı −%6,0 … +%4,9. Tek bir "yıl sonu kasası" yazmak, aralığın
+    ortasını kesinlik gibi sunmak olurdu. Üç yol: ölçümün alt ucu,
+    nokta tahmini, üst ucu.
+
+    Dalgalanma ayrıca yazılıyor: ortalama bir şey, savrulma başka şey.
+    """
+    b0 = float(baslangic if baslangic is not None else BASLANGIC_SERMAYE)
+    st = float(stake if stake is not None else STAKE)
+    ka = int(kupon_ay if kupon_ay is not None else KUPON_AY)
+    yollar = (("kotu", YIELD_ALT), ("merkez", PLAN_YIELD), ("iyi", YIELD_UST))
+    kasa = {ad: b0 for ad, _ in yollar}
+    out = []
+    for i, satir in enumerate(AYLIK, start=1):
+        ay, faz = satir[0], satir[1]
+        d = {"ay": ay, "faz": faz, "kupon": ka, "stake": st}
+        for ad, y in yollar:
+            kasa[ad] += ka * st * y
+            # Kasa bitince oyun biter; eksi kasa diye bir şey yok.
+            d[ad] = max(0.0, kasa[ad])
+            if kasa[ad] <= 0:
+                kasa[ad] = 0.0
+        # Birikimli dalgalanma: ±1sd, i ay sonra
+        d["dalga"] = TEK_KUPON_SD * st * math.sqrt(ka * i)
+        out.append(d)
+    return out
 
 
 def aylik_hesap(yield_: float, guvenlik: float = GUVENLIK_PAYI) -> list[dict]:

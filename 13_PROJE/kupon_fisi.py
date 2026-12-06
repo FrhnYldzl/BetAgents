@@ -222,6 +222,8 @@ def fis(k: dict, bahis: float = 100.0) -> str:
             "<div class='kf-mac'>" + _kacir(a.get("ev")) +
             " <span>–</span> " + _kacir(a.get("dep")) + rozet + "</div>"
             "<div class='kf-alt'><span class='kf-pz'>" + _kacir(pz) +
+            "<i class='kf-ajan' title='bu ayağı öneren ajan'>" +
+            _kacir(str(a.get("ajan") or "?").split("_")[0]) + "</i>"
             "</span><span class='kf-sc'>" + _kacir(sc) +
             "</span><span class='kf-or'>" + _n(a.get("oran")) + "</span>"
             "</div></div>")
@@ -262,6 +264,32 @@ def fis(k: dict, bahis: float = 100.0) -> str:
         "<div class='kf-dip-s kf-kazanc'><span>MAKSİMUM KAZANÇ</span><b>"
         + _tl(pot) + "</b></div>"
         "</div></div>")
+
+
+def journal(kupon: dict) -> str:
+    """GEREKÇE (oyundan önce) + SONUÇ NOTU (oyundan sonra).
+
+    ⚠️ Kullanıcı (28.11.2026): "ajanlardaki gerekçeler gibi kupon
+    gerekçeleri de olmalı, oynamadan önce VE oyundan sonra — journal
+    mantığı."
+    İkisi YAN YANA durmalı: gerekçe NEDEN oynandığını, sonuç notu NE
+    OLDUĞUNU yazar. Ayrı yerlerde dururlarsa kimse ikisini karşılaştırıp
+    ders çıkarmaz — journal'ın bütün değeri o karşılaştırmada.
+    """
+    g = str(kupon.get("gerekce") or "").strip()
+    sn = str(kupon.get("sonuc_notu") or "").strip()
+    if not g and not sn:
+        return ""
+    par = []
+    if g:
+        par.append(
+            "<details class='kf-jr'><summary>gerekçe · oynamadan önce"
+            "</summary><pre>" + _kacir(g) + "</pre></details>")
+    if sn:
+        par.append(
+            "<details class='kf-jr son'><summary>sonuç notu · oyundan "
+            "sonra</summary><pre>" + _kacir(sn) + "</pre></details>")
+    return "<div class='kf-jr-sar'>" + "".join(par) + "</div>"
 
 
 def olcu_seridi(k: dict) -> str:
@@ -327,6 +355,13 @@ CSS = """
     letter-spacing:.02em;}
 .kf-alt{display:flex;align-items:center;gap:8px;}
 .kf-pz{font-size:12px;color:var(--ink-2);flex:1 1 auto;}
+/* ⚠️ Ayağı ÖNEREN AJAN fişte yazar. Kullanıcı: "kupon içinde hangi
+   ajandan aldığını da yazmalı." Ajan adı olmadan kuponun kaybı kimseye
+   yazılamaz; aynı ajanın aynı pazarda tekrar kaybettiği görülemez. */
+.kf-ajan{font-style:normal;font-family:var(--mono,ui-monospace,monospace);
+    font-size:9.5px;letter-spacing:.06em;color:var(--muted);
+    margin-left:7px;padding:0 4px;border:1px solid var(--line-2);
+    border-radius:2px;}
 .kf-sc{font-size:12px;font-weight:700;color:var(--ink);padding:1px 9px;
     border:1px solid var(--line-2);border-radius:3px;background:var(--panel-2);
     flex:0 0 auto;min-width:40px;text-align:center;}
@@ -342,6 +377,15 @@ CSS = """
     font-weight:600;color:var(--ink);}
 .kf-kazanc{border-top:1px solid var(--line-2);margin-top:4px;padding-top:6px;}
 .kf-kazanc b{font-size:15px;color:var(--brand);}
+.kf-jr-sar{display:flex;gap:10px;flex-wrap:wrap;padding:0 12px 8px;}
+.kf-jr{flex:1 1 240px;}
+.kf-jr summary{cursor:pointer;font-family:var(--mono,ui-monospace,monospace);
+    font-size:9.5px;letter-spacing:.1em;color:var(--muted);padding:3px 0;}
+.kf-jr.son summary{color:var(--brand,#006D35);font-weight:700;}
+.kf-jr pre{white-space:pre-wrap;font-size:11px;line-height:1.5;
+    color:var(--ink-2);margin:4px 0 0;padding:7px 9px;
+    background:var(--panel-2);border-left:2px solid var(--line-2);}
+.kf-jr.son pre{border-left-color:var(--brand,#006D35);}
 .kf-olcu{display:flex;gap:18px;flex-wrap:wrap;padding:5px 12px 9px;}
 .kf-olcu span{display:flex;flex-direction:column;gap:1px;}
 .kf-olcu i{font-style:normal;font-family:var(--mono,ui-monospace,monospace);
@@ -424,6 +468,28 @@ def kendi_testi() -> list[str]:
     k4 = dict(k, ayaklar=[dict(k["ayaklar"][0], lig="ALL")])
     if "ALL" in fis(k4):
         hata.append("lig kodu 'ALL' fişe basıldı — bilgi değil gürültü")
+    # ── JOURNAL ve AJAN ADI (28.11.2026) ─────────────────────────
+    j = journal({"gerekce": "ucuz ayak · kanıtlı ajan",
+                 "sonuc_notu": "SONUÇ: KAYBETTI" + chr(10) +
+                               "  x A-B 1X2/1 [ESIK]"})
+    if "oynamadan önce" not in j or "oyundan sonra" not in j:
+        hata.append("journal iki bölümü de göstermiyor")
+    if "[ESIK]" not in j:
+        hata.append("sonuç notundaki ajan adı kayboldu")
+    if journal({}) != "":
+        hata.append("boş journal yine de kutu çizdi")
+    j2 = journal({"gerekce": "x"})
+    if "oynamadan önce" not in j2 or "oyundan sonra" in j2:
+        hata.append("sonuçsuz kuponda sonuç notu bölümü çıktı")
+    if "<script>" in journal({"gerekce": "<script>x</script>"}):
+        hata.append("journal metni kaçırılmadan basıldı")
+    # ⚠️ Ayağı ÖNEREN AJAN fişte görünmeli — kaybı kimseye yazamazsak
+    # aynı ajanın aynı pazarda tekrar kaybettiği görülemez.
+    k7 = {"tip": "master", "oran": 1.30, "durum": "acik", "bahis": 100.0,
+          "ayaklar": [dict(k["ayaklar"][0], ajan="KALKAN_V1")]}
+    if "KALKAN" not in fis(k7):
+        hata.append("ayağı öneren ajan fişte yazmıyor")
+
     # 9) CSS Türkçe büyük harfi bozmamalı
     if "text-transform:uppercase" in CSS:
         hata.append("CSS uppercase Türkçe'de bozuyor (dediği → DEDIĞI)")

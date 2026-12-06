@@ -140,6 +140,37 @@ def aylik_plan(sayfa_basligi):
                 f"<td style='text-align:left;opacity:.8;'>{p['amac']}</td>"
                 f"</tr>")
     gov += "</tbody></table>"
+    # ── 5.000 ₺ İLE BAŞLARSAK NEREYE GİDER — ÜÇ YOL
+    # ⚠️ Tek sayı verilmiyor, bilerek: ölçülen yield −%0,54 ve %95
+    # aralığı −%6,0…+%4,9. Ortayı kesinlik gibi sunmak yanıltır.
+    yol = PV.para_plani()
+    pg = ("<table class='v2tbl'><thead><tr><th>ay</th>"
+          "<th>KÖTÜ (−%6,0)</th><th>MERKEZ (−%0,5)</th>"
+          "<th>İYİ (+%4,9)</th><th>± dalgalanma</th></tr></thead><tbody>")
+    for x in yol:
+        pg += (f"<tr><td><b>{x['ay']}</b></td>"
+               f"<td class='ng'>{_tl(x['kotu'])}</td>"
+               f"<td>{_tl(x['merkez'])}</td>"
+               f"<td class='ps'>{_tl(x['iyi'])}</td>"
+               f"<td style='opacity:.7;'>± {_tl(x['dalga'])}</td></tr>")
+    pg += "</tbody></table>"
+    st.markdown(
+        "<div class='v2card'><div class='v2head'><h2>"
+        + _tl(PV.BASLANGIC_SERMAYE) + " ile başlarsak nereye gider?</h2>"
+        "<div class='hint'>pay " + _tl(PV.STAKE) + " · "
+        + str(PV.KUPON_AY) + " kupon/ay</div></div><div class='v2body'>"
+        + pg + "<div class='dq' style='margin-top:var(--s3);'>"
+        "<b>Üç yol var çünkü tek sayı yalan olurdu.</b> Ölçülen yield "
+        + _pc(PV.PLAN_YIELD, 2) + ", %95 aralığı " + _pc(PV.YIELD_ALT, 1)
+        + "…" + _pc(PV.YIELD_UST, 1) + ". Ortayı kesinlik gibi sunmak, "
+        "ilk planın hatasının tekrarı olurdu.<br>"
+        "<b>Pay neden " + _tl(PV.STAKE) + "?</b> Kötü senaryoyu yıl "
+        "sonuna taşıyan en büyük pay 55 ₺. 75 ₺'de kasa yıl bitmeden "
+        "biter. Pay iyimsere göre değil, <b>kötüye göre</b> seçildi.<br>"
+        "<b>± dalgalanma</b> ortalamanın etrafındaki savrulma: tek "
+        "kuponun standart sapması 0,54, biriken sapma aylarla büyür. "
+        "Gerçek yol bu üç çizginin arasında değil, etrafında gezinir."
+        "</div></div></div>", unsafe_allow_html=True)
     st.markdown("<div class='v2card'><div class='v2body'>" + gov +
                 "<div class='sb' style='margin-top:var(--s3);'>"
                 "<b>Para hedefi kanıt gelene kadar sıfır.</b> Eksi "
@@ -247,7 +278,8 @@ def kupon_defteri(sayfa_basligi):
     def _fisler(liste, karar: bool):
         for k in liste:
             kid = k["kupon_id"]
-            st.markdown(KF.fis(k) + KF.olcu_seridi(k), unsafe_allow_html=True)
+            st.markdown(KF.fis(k) + KF.olcu_seridi(k) + KF.journal(k),
+                        unsafe_allow_html=True)
             if karar:
                 a, b, _ = st.columns([1, 1, 2.4], gap="small")
                 with a:

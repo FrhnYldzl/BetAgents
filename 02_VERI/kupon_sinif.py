@@ -124,6 +124,55 @@ def _olc(L: list[dict]) -> dict:
             "soylenen": sum(x.get("sans") or 0 for x in L) / n}
 
 
+# Üretici adları — defterdeki `tip` alanının insan okunur karşılığı.
+URETICI_ADI = {
+    "saglam": "SAĞLAM · risk tavanlı",
+    "master": "MASTER · hedef merdiveni",
+    "canli": "CANLI",
+    "normal": "NORMAL · emekli (şekil odaklı)",
+}
+
+
+def uretici_ligi(conn) -> list[dict]:
+    """Kupon ÜRETİCİLERİNİ ajan gibi sırala: form · açık · isabet · ROI.
+
+    ⚠️ Ölçüm birimi KUPON, ajan değil. Ajanlar altyapı; burada ölçülen
+    kullanıcıya SUNULAN listenin kendisi. Bir ajanın karnesi iyi olsa da
+    sunulan kupon kötüyse ürün kötüdür.
+    """
+    r = conn.execute(
+        "SELECT tip, oran, sans, durum, uretim_ts FROM ferhan_kupon "
+        "WHERE oran > 1 ORDER BY uretim_ts").fetchall()
+    g: dict = {}
+    for tip, oran, sans, durum, ts in r:
+        t = str(tip or "?")
+        d = g.setdefault(t, {"kapali": [], "acik": 0, "ileri": []})
+        if durum == "acik":
+            d["acik"] += 1
+        elif durum in ("kazandi", "kaybetti"):
+            x = {"oran": float(oran or 0), "sans": float(sans or 0),
+                 "kaz": durum == "kazandi"}
+            d["kapali"].append(x)
+            if donem(ts) == "ileri":
+                d["ileri"].append(x)
+    out = []
+    for t, d in g.items():
+        o = _olc(d["kapali"])
+        il = _olc(d["ileri"])
+        # Form: son 10 sonuç, yeniden eskiye.
+        form = "".join("K" if x["kaz"] else "y"
+                       for x in reversed(d["kapali"][-10:]))
+        out.append({"tip": t, "ad": URETICI_ADI.get(t, t),
+                    "acik": d["acik"], "form": form,
+                    "ileri_n": il.get("n", 0), "ileri_roi": il.get("roi", 0.0),
+                    **o})
+    # ⚠️ Sıralama ROI'ye göre ama n=0 olanlar SONA: henüz ölçülmemiş bir
+    # üreticiyi "en iyi" diye tepeye koymak yanıltıcı olur.
+    out.sort(key=lambda x: (x.get("n", 0) > 0, x.get("roi", 0.0)),
+             reverse=True)
+    return out
+
+
 def defter_karnesi(conn) -> dict:
     """Kupon defterini AJAN GİBİ ölç: şekil · risk sınıfı · ikisi birden."""
     r = conn.execute(

@@ -161,6 +161,13 @@ def kur(conn=None) -> None:
                 ("ferhan_kupon", "gercek_bahis", "REAL"),
                 ("ferhan_kupon", "atlama_sebebi", "TEXT"),
                 ("ferhan_kupon", "isaret_ts", "TEXT"),
+                # ⚠️ OYUN SONRASI JOURNAL. Ajanların paper_bets.postmortem
+                # alanının kupon karşılığı. Kullanıcı (28.11.2026):
+                # "ajanlardaki gerekçeler gibi kupon gerekçeleri de olmalı,
+                #  oynamadan önce VE oyundan sonra — journal mantığı".
+                # Gerekçe NEDEN oynandığını, sonuç notu NE OLDUĞUNU yazar;
+                # ikisi yan yana durmazsa ders çıkarılamaz.
+                ("ferhan_kupon", "sonuc_notu", "TEXT"),
                 ("ferhan_kupon_ayak", "p_piyasa", "REAL"),
                 ("ferhan_kupon_ayak", "kenar", "REAL"),
                 ("ferhan_kupon_ayak", "kanit", "INTEGER"),
@@ -281,6 +288,53 @@ def kaydet(kuponlar: list[dict], tip: str = "normal", conn=None) -> int:
 # ----------------------------------------------------------------------
 # SONUÇLANDIRMA
 # ----------------------------------------------------------------------
+def _sonuc_notu(conn, kid: str, durum: str, oran, bahis, donen) -> str:
+    """OYUN SONRASI JOURNAL — kuponu ne bitirdi?
+
+    ⚠️ Ajanların postmortem'i gibi, ama kupon düzeyinde. Üç soruya
+    cevap verir:
+      · hangi ayak kaybettirdi (ve hangi ajandan geldi),
+      · söylenen şans ne kadardı,
+      · para ne oldu.
+    Kaybeden ayağı ADIYLA yazmak şart: "kupon tuttu/tutmadı" bilgi
+    taşımaz; aynı ajanın aynı pazarda tekrar tekrar kaybettiğini ancak
+    bu not gösterir.
+    """
+    try:
+        r = conn.execute(
+            "SELECT a.ev, a.dep, a.market, a.pick, a.oran, a.ajan, "
+            "       COALESCE(b.status,'open') "
+            "FROM ferhan_kupon_ayak a "
+            "LEFT JOIN paper_bets b ON CAST(b.bet_id AS TEXT) = a.bet_id "
+            "WHERE a.kupon_id = ? ORDER BY a.sira", (kid,)).fetchall()
+        k = conn.execute("SELECT sans, tip FROM ferhan_kupon "
+                         "WHERE kupon_id = ?", (kid,)).fetchone()
+        sans = float((k[0] if k else 0) or 0)
+        tip = str((k[1] if k else "") or "")
+    except Exception:
+        return ""
+    kaybeden, kazanan = [], []
+    for ev, dep, mkt, pick, o, ajan, st in r:
+        ad = (f"{str(ev or '')[:16]}–{str(dep or '')[:14]} "
+              f"{mkt}/{pick} @{float(o or 0):.2f} "
+              f"[{str(ajan or '?').split('_')[0]}]")
+        (kaybeden if st == "lost" else kazanan).append(ad)
+    sat = [f"SONUÇ: {durum.upper()} · {tip} · oran "
+           f"{float(oran or 0):.2f} · söylenen şans %{sans*100:.1f}"]
+    kar = float(donen or 0) - float(bahis or 0)
+    sat.append(f"para: bahis {float(bahis or 0):.0f} → dönen "
+               f"{float(donen or 0):.0f} (kâr {kar:+.0f})")
+    if kaybeden:
+        sat.append(f"kaybettiren ayak ({len(kaybeden)}/{len(r)}):")
+        sat += [f"  ✗ {x}" for x in kaybeden]
+    if kazanan and durum != "kazandi":
+        sat.append(f"tutan ayaklar ({len(kazanan)}):")
+        sat += [f"  ✓ {x}" for x in kazanan[:6]]
+    elif durum == "kazandi":
+        sat.append(f"tüm {len(kazanan)} ayak tuttu")
+    return chr(10).join(sat)
+
+
 def sonuclandir(conn=None) -> dict:
     """Açık kuponları ayaklarının paper_bets durumundan kapat.
 
@@ -325,9 +379,11 @@ def sonuclandir(conn=None) -> dict:
                 donen = b
             else:
                 donen = 0.0
+            not_ = _sonuc_notu(conn, kid, yeni, oran, b, donen)
             conn.execute("UPDATE ferhan_kupon SET durum = ?, sonuc_ts = ?, "
-                         "donen = ?, kar = ? WHERE kupon_id = ?",
-                         (yeni, _ts(), donen, donen - b, kid))
+                         "donen = ?, kar = ?, sonuc_notu = ? "
+                         "WHERE kupon_id = ?",
+                         (yeni, _ts(), donen, donen - b, not_, kid))
             sayac[yeni] += 1
         conn.commit()
         return sayac
@@ -485,11 +541,13 @@ def son_kuponlar(conn=None, en_cok: int = 40) -> list[dict]:
             "SELECT kupon_id, uretim_ts, tip, ayak, oran, sans, bek_getiri, "
             "       durum, COALESCE(bahis,?), COALESCE(potansiyel,0), "
             "       donen, kar, gerekce, fiyat_sansi, oynandi, "
-            "       gercek_bahis, atlama_sebebi FROM ferhan_kupon "
+            "       gercek_bahis, atlama_sebebi, sonuc_notu "
+            "FROM ferhan_kupon "
             "ORDER BY uretim_ts DESC LIMIT ?", (BAHIS, en_cok)).fetchall()
         out = []
         for (kid, ts, tip, ayak, oran, sans, bg, durum, bahis, pot,
-             donen, kar, gerekce, piy, oynandi, gb, atlama) in K:
+             donen, kar, gerekce, piy, oynandi, gb, atlama,
+             sonuc_notu) in K:
             ay = conn.execute(
                 "SELECT a.ev, a.dep, a.market, a.pick, a.oran, a.ajan, "
                 "       COALESCE(b.status,'open'), a.gerekce, a.kanit, "
@@ -512,6 +570,7 @@ def son_kuponlar(conn=None, en_cok: int = 40) -> list[dict]:
                 "oynandi": None if oynandi is None else int(oynandi),
                 "gercek_bahis": None if gb is None else float(gb),
                 "atlama_sebebi": atlama or "",
+                "sonuc_notu": sonuc_notu or "",
                 # kickoff ve lig KUPON FİŞİ için: iddaa kuponunda her
                 # ayağın saati ve ligi yazar; onlar olmadan fiş bir
                 # bahis kuponuna benzemiyor.
